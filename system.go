@@ -52,7 +52,7 @@ func systemRun(dry bool) error {
 			path := filepath.Join(installerData, d.Name())
 			var err error
 			if !dry {
-				err = os.RemoveAll(path) // does not follow symlinks
+				err = removeInside(installerData, d.Name(), true)
 			}
 			report(path, err)
 		}
@@ -68,16 +68,34 @@ func systemRun(dry bool) error {
 		}
 		var err error
 		if !dry {
-			err = os.Remove(f)
+			rel, _ := filepath.Rel(systemLogs, f)
+			err = removeInside(systemLogs, rel, false)
 		}
 		report(f, err)
 	}
 	return nil
 }
 
+// removeInside deletes name relative to an open handle on base. The kernel
+// resolves the path from that handle and os.Root refuses any component that
+// leads outside base, so swapping a folder for a symlink cannot redirect the
+// delete, whatever the permissions or ACLs on the way are.
+func removeInside(base, name string, recursive bool) error {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if recursive {
+		return root.RemoveAll(name)
+	}
+	return root.Remove(name)
+}
+
 // rootOnly reports whether dir, and every folder from it up to base, is a real
 // directory owned by root that nobody else can write. Inside such a chain no
-// unprivileged process can replace a path component, so deleting by path is safe.
+// unprivileged process can replace a path component. Mode bits do not show
+// ACLs, so this is a first filter and removeInside is what makes deletes safe.
 func rootOnly(base, dir string) bool {
 	for {
 		fi, err := os.Lstat(dir)

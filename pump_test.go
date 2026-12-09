@@ -181,3 +181,22 @@ func TestRootOnly(t *testing.T) {
 		t.Error("a folder outside base must not be trusted")
 	}
 }
+
+func TestRemoveInsideRefusesEscape(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	victim := filepath.Join(outside, "victim.1")
+	os.WriteFile(victim, nil, 0o644)
+	// A folder inside base swapped for a symlink that points outside it.
+	os.Symlink(outside, filepath.Join(base, "sub"))
+	if err := removeInside(base, "sub/victim.1", false); err == nil {
+		t.Error("a delete through an escaping symlink must fail")
+	}
+	if missing(victim) {
+		t.Fatal("the file outside base was deleted")
+	}
+	inside := filepath.Join(base, "old.1")
+	os.WriteFile(inside, nil, 0o644)
+	if err := removeInside(base, "old.1", false); err != nil || !missing(inside) {
+		t.Errorf("a file inside base should be deleted: %v", err)
+	}
+}

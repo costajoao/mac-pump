@@ -171,9 +171,9 @@ It is designed to hold as little privilege as a root job can:
   Homebrew's prefix is writable by your user, and a root job must not run a file
   you (or malware running as you) can replace. After an upgrade, run
   `sudo mac-pump system install` again; `mac-pump system status` tells you when.
-- It only deletes inside folders that root alone can write. A log folder owned
-  by a service account is skipped, because whoever can write a folder could
-  redirect a root delete with a symlink.
+- It only deletes inside folders that root alone can write, and every delete is
+  resolved from an open handle on the base folder, so a folder swapped for a
+  symlink cannot redirect it somewhere else.
 - Installer data is only removed when every file in it is older than 14 days, so
   an update that is being staged is never touched.
 
