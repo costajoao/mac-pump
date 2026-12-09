@@ -1,0 +1,260 @@
+// mac-pump keeps a developer Mac from filling up: it reports where the disk
+// went and removes data that can be regenerated.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"syscall"
+)
+
+const usage = `mac-pump keeps a developer Mac from filling up.
+
+Usage:
+  mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
+  mac-pump clean [flags]       remove regenerable data
+      --dry-run                print what would happen, change nothing
+      --aggressive             also run the low-disk cleaners now
+  mac-pump config [init]       show the effective config, or write a default file
+  mac-pump system <command>    optional root helper for system-level leftovers
+      run [--dry-run]          run the root-only cleanup once
+      install | uninstall      add or remove the daily LaunchDaemon (needs sudo)
+      status                   show whether the helper is installed
+  mac-pump version
+`
+
+func main() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fail(err)
+	}
+	// launchd starts jobs with a bare PATH; the tools we call live here.
+	os.Setenv("PATH", "/opt/homebrew/bin:/usr/local/bin:"+filepath.Join(home, ".local/bin")+":"+os.Getenv("PATH")+":/usr/bin:/bin:/usr/sbin:/sbin")
+
+	args := os.Args[1:]
+	cmd := "scan"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "version", "--version", "-v":
+		fmt.Println(version)
+	case "help", "--help", "-h":
+		fmt.Print(usage)
+	case "scan":
+		cmdScan(newEnv(home, false, false))
+	case "clean":
+		fs := flag.NewFlagSet("clean", flag.ExitOnError)
+		dry := fs.Bool("dry-run", false, "print what would happen, change nothing")
+		aggressive := fs.Bool("aggressive", false, "also run the low-disk cleaners now")
+		_ = fs.Parse(args)
+		cmdClean(newEnv(home, *dry, *aggressive))
+	case "config":
+		cmdConfig(home, len(args) > 0 && args[0] == "init")
+	case "system":
+		cmdSystem(args)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "mac-pump:", err)
+	os.Exit(1)
+}
+
+func newEnv(home string, dry, aggressive bool) *env {
+	cfg, err := loadConfig(configPath(home))
+	if err != nil {
+		fail(err)
+	}
+	free, _ := diskSpace()
+	return &env{
+		ctx: context.Background(), cfg: cfg, home: home, dry: dry,
+		low: aggressive || free < int64(cfg.LowDiskGB)*gb,
+	}
+}
+
+func cmdScan(e *env) {
+	if isTTY {
+		fmt.Fprint(os.Stderr, dim("measuring…\r"))
+	}
+	all := cleaners()
+	watch := watchList(e)
+	var paths []string
+	for _, c := range all {
+		paths = append(paths, c.measured(e)...)
+	}
+	sizes := dirSizes(append(paths, watch...))
+
+	free, total := diskSpace()
+	fmt.Printf("%s %s\n\n", bold("mac-pump"), version)
+	fmt.Printf("%s  %s total · %s used · %s free (%d%%)\n\n", bold("Disk"), human(total), human(total-free),
+		human(free), int(free*100/max(total, 1)))
+
+	fmt.Println(bold("Cleanup plan"))
+	for _, c := range all {
+		size, measured := int64(0), false
+		for _, p := range c.measured(e) {
+			if sizes[p] >= 0 {
+				size, measured = size+sizes[p], true
+			}
+		}
+		col := "-"
+		if measured {
+			col = human(size)
+		}
+		run, reason := c.plan(e, size)
+		mark, note := green("clean"), reason
+		if !run {
+			mark, note = dim("keep "), dim(reason)
+		}
+		fmt.Printf("  %-15s %9s  %s  %s\n", c.name, col, mark, note)
+	}
+	wt := dim("keep   off (set worktrees.enabled and worktrees.roots)")
+	if e.cfg.Worktrees.Enabled {
+		wt = green("clean") + "  remove merged, clean, idle git worktrees"
+	}
+	fmt.Printf("  %-15s %9s  %s\n\n", "worktrees", "-", wt)
+
+	fmt.Println(bold("Largest known consumers"))
+	sort.Slice(watch, func(i, j int) bool { return sizes[watch[i]] > sizes[watch[j]] })
+	for i, p := range watch {
+		if i == 10 || sizes[p] < gb {
+			break
+		}
+		fmt.Printf("  %9s  %s\n", human(sizes[p]), tilde(e.home, p))
+	}
+
+	if found := findings(e.home); len(found) > 0 {
+		fmt.Println("\n" + bold("Worth a look"))
+		for _, f := range found {
+			fmt.Printf("  %s %s\n", yellow("!"), f)
+		}
+	}
+	fmt.Println("\n" + dim("Nothing was changed. Run `mac-pump clean --dry-run` to preview, `mac-pump clean` to apply."))
+}
+
+// watchList is the set of directories that most often explain a full disk on
+// a developer Mac, plus whatever the config adds.
+func watchList(e *env) []string {
+	rel := []string{
+		"Library/Caches", ".cache", ".npm", "Library/pnpm", "go/pkg", ".cargo", ".rustup", ".gradle", ".m2",
+		"Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator",
+		"Library/Containers/com.docker.docker", ".orbstack", ".colima", ".lima",
+		".ollama", ".cache/huggingface", "Library/Application Support/Claude/vm_bundles",
+	}
+	var out []string
+	for _, r := range rel {
+		out = append(out, filepath.Join(e.home, r))
+	}
+	for _, w := range e.cfg.Watch {
+		out = append(out, expand(e.home, w))
+	}
+	return out
+}
+
+func cmdClean(e *env) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	e.ctx = ctx
+
+	before, _ := diskSpace()
+	mode := ""
+	if e.dry {
+		mode = " (dry run)"
+	}
+	logf("mac-pump %s: %s free%s", version, human(before), mode)
+	if e.low {
+		logf("low disk: aggressive cleaners enabled")
+	}
+
+	for _, c := range cleaners() {
+		if ctx.Err() != nil {
+			break
+		}
+		var size int64
+		if c.limitGB != nil { // measuring is only needed to compare against a limit
+			for _, n := range dirSizes(c.measured(e)) {
+				size += max(n, 0)
+			}
+		}
+		if run, _ := c.plan(e, size); run {
+			logf("%s: %s", c.name, c.about)
+			c.run(e)
+		}
+	}
+	if e.cfg.Worktrees.Enabled && ctx.Err() == nil {
+		logf("worktrees: merged git worktrees")
+		cleanWorktrees(e)
+	}
+
+	after, _ := diskSpace()
+	if ctx.Err() != nil {
+		logf("interrupted: %s free", human(after))
+		os.Exit(130)
+	}
+	logf("done: %s free (was %s)", human(after), human(before))
+	if n := localSnapshots(); n > 0 && !e.dry {
+		logf("note: %d local Time Machine snapshots can hold freed space for up to 24 hours", n)
+	}
+}
+
+func cmdConfig(home string, init bool) {
+	path := configPath(home)
+	if init {
+		if !missing(path) {
+			fail(fmt.Errorf("%s already exists", path))
+		}
+		data, _ := json.MarshalIndent(defaultConfig(), "", "  ")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			fail(err)
+		}
+		if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+			fail(err)
+		}
+		fmt.Println("wrote", path)
+		return
+	}
+	cfg, err := loadConfig(path)
+	if err != nil {
+		fail(err)
+	}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	state := "in use"
+	if missing(path) {
+		state = "not present, showing defaults"
+	}
+	fmt.Printf("# %s (%s)\n%s\n", path, state, data)
+}
+
+func cmdSystem(args []string) {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	var err error
+	switch sub {
+	case "run":
+		err = systemRun(len(args) > 1 && args[1] == "--dry-run")
+	case "install":
+		err = systemInstall()
+	case "uninstall":
+		err = systemUninstall()
+	case "status":
+		systemStatus()
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fail(err)
+	}
+}

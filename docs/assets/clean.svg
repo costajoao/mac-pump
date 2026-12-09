@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="519" height="368" viewBox="0 0 519 368" role="img" aria-label="mac-pump clean --dry-run terminal output">
+<rect width="519" height="368" rx="10" fill="#0d1117"/>
+<rect width="519" height="30" rx="10" fill="#161b22"/><rect y="20" width="519" height="10" fill="#161b22"/>
+<circle cx="18" cy="15" r="5.5" fill="#ff5f57"/><circle cx="36" cy="15" r="5.5" fill="#febc2e"/><circle cx="54" cy="15" r="5.5" fill="#28c840"/>
+<text x="259.5" y="19" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#7d8590">mac-pump clean --dry-run</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13.4" fill="#d7dae0">
+<text x="22" y="60" xml:space="preserve"><tspan fill="#56d364" font-weight="700">$ </tspan><tspan fill="#d7dae0" font-weight="700">mac-pump clean --dry-run</tspan></text>
+<text x="22" y="80" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">mac-pump 0.1.0: 70.4 GB free (dry run)</tspan><tspan></tspan></text>
+<text x="22" y="100" xml:space="preserve"><tspan>pnpm: pnpm store</tspan></text>
+<text x="22" y="120" xml:space="preserve"><tspan fill="#7d8590">  would run: pnpm store prune</tspan></text>
+<text x="22" y="140" xml:space="preserve"><tspan>uv: uv cache</tspan></text>
+<text x="22" y="160" xml:space="preserve"><tspan fill="#7d8590">  would run: uv cache prune</tspan></text>
+<text x="22" y="180" xml:space="preserve"><tspan>homebrew: Homebrew downloads</tspan></text>
+<text x="22" y="200" xml:space="preserve"><tspan fill="#7d8590">  would run: brew cleanup -s --prune=7</tspan></text>
+<text x="22" y="220" xml:space="preserve"><tspan>docker: Docker untagged images and build cache</tspan></text>
+<text x="22" y="240" xml:space="preserve"><tspan fill="#7d8590">  would run: docker image prune -f</tspan></text>
+<text x="22" y="260" xml:space="preserve"><tspan fill="#7d8590">  would run: docker builder prune -f --filter until=168h</tspan></text>
+<text x="22" y="280" xml:space="preserve"><tspan>browser-clones: Chromium app clones left by unclean exits</tspan></text>
+<text x="22" y="300" xml:space="preserve"><tspan>gcloud-logs: gcloud CLI logs (never rotated)</tspan></text>
+<text x="22" y="320" xml:space="preserve"><tspan fill="#7d8590">  would delete: 200 log files older than 30 days</tspan></text>
+<text x="22" y="340" xml:space="preserve"><tspan>done: 70.4 GB free (was 70.4 GB)</tspan></text>
+</g>
+</svg>

@@ -1,0 +1,207 @@
+<h1 align="center">mac-pump</h1>
+
+<p align="center">
+  <strong>Keeps a developer Mac from filling up.</strong><br>
+  One small Go binary that shows where the disk went and pumps out what can be regenerated.
+</p>
+
+<p align="center">
+  <a href="https://github.com/costajoao/mac-pump/actions/workflows/ci.yml"><img src="https://github.com/costajoao/mac-pump/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/platform-macOS-black" alt="macOS">
+  <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/scan.svg" alt="mac-pump scan output" width="760">
+</p>
+
+## Why
+
+A Mac used for development does not fill up with documents. It fills up with
+build caches, package stores, container layers, and worktrees from branches that
+merged weeks ago. General-purpose cleaners either miss those or delete all of
+them and leave every build cold.
+
+mac-pump is built for that machine:
+
+- **Caps caches instead of wiping them.** The Go build cache is only cleared once
+  it passes 10 GB; pnpm and uv are pruned of what no project references.
+- **Removes merged git worktrees**, and only when it can prove the work is in a
+  merged pull request.
+- **Knows why free space does not come back.** Time Machine local snapshots hold
+  deleted data for up to 24 hours; mac-pump tells you, and thins them when the
+  disk is actually low.
+- **Runs unattended.** One daily run, a dry-run mode, and a log.
+- **Small on purpose.** One static binary, standard library only, no telemetry,
+  no network access of its own.
+
+## Install
+
+```sh
+brew install costajoao/tap/mac-pump
+```
+
+Or with Go:
+
+```sh
+go install github.com/costajoao/mac-pump@latest
+```
+
+## Use
+
+```sh
+mac-pump                    # read-only report: where the disk went, what a cleanup would do
+mac-pump clean --dry-run    # preview a cleanup, change nothing
+mac-pump clean              # do it
+```
+
+<p align="center">
+  <img src="docs/assets/clean.svg" alt="mac-pump clean --dry-run output" width="520">
+</p>
+
+Run it every day at 12:30 with Homebrew services:
+
+```sh
+brew services start mac-pump
+```
+
+The log is at `$(brew --prefix)/var/log/mac-pump.log`. Ctrl+C or a stop signal
+ends a run cleanly between steps.
+
+## What it cleans
+
+Everything here can be rebuilt or downloaded again.
+
+| Cleaner | What | When |
+| --- | --- | --- |
+| `go-build` | Go build cache | At 10 GB or more |
+| `pnpm` | pnpm store | Always: only unreferenced packages |
+| `uv` | uv cache | Always: only unused entries |
+| `npm` | npm cache | At 5 GB or more |
+| `poetry` | Poetry downloads (virtualenvs are kept) | At 2 GB or more |
+| `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
+| `docker` | Untagged images, build cache older than 7 days | Always, if Docker is running |
+| `browser-clones` | App clones Chromium browsers leave after an unclean exit | Always: never one a running browser needs |
+| `gcloud-logs` | gcloud CLI logs, which are never rotated | Always: older than 30 days |
+| `docker-unused` | Images unused for 14 days | Low disk only |
+| `go-modcache` | Go module cache | Low disk only |
+| `snapshots` | Time Machine local snapshots | Low disk only |
+| `worktrees` | Merged git worktrees | Opt-in, see below |
+
+"Low disk" means less than 40 GB free, or `mac-pump clean --aggressive`.
+
+## What it never touches
+
+- Docker volumes, and images that have a tag and were used recently.
+- Worktrees with uncommitted or untracked files, or commits that are not in a
+  merged pull request.
+- Anything outside your home directory and your per-user temp folder. The delete
+  path refuses everything else, including top-level folders such as `~/Documents`.
+- Conversation history and settings of AI tools. Some cleaners call `~/.claude`
+  junk; it holds your sessions and project memory.
+
+`mac-pump scan` also reports things that deserve a human decision and leaves
+them alone: old iOS device backups, data from deleted user accounts, login items
+that point at a missing program, preference files that no longer parse, and
+swap usage.
+
+## Configuration
+
+mac-pump works without a config file. To change the defaults:
+
+```sh
+mac-pump config init    # writes ~/.config/mac-pump/config.json
+mac-pump config         # shows the effective configuration
+```
+
+```json
+{
+  "low_disk_gb": 40,
+  "go_build_max_gb": 10,
+  "npm_cache_max_gb": 5,
+  "poetry_cache_max_gb": 2,
+  "disable": ["homebrew"],
+  "watch": ["~/Library/Application Support/SomeVM"],
+  "worktrees": {
+    "enabled": false,
+    "roots": ["~/src/worktrees"],
+    "idle_days": 2,
+    "delete_remote_branch": false
+  }
+}
+```
+
+`disable` takes cleaner names from the table above. `watch` adds directories to
+the size report. An unknown key is an error, so a typo cannot silently turn a
+safety setting off.
+
+## Merged worktrees
+
+Off by default. With `worktrees.enabled` and at least one root, mac-pump removes
+a linked worktree only when all of these hold:
+
+1. `git status` is clean: nothing modified, nothing untracked.
+2. Every local commit is inside a pull request that GitHub reports as merged.
+   Commits made after the merge keep the worktree.
+3. Its HEAD has not moved for `idle_days`.
+4. No running process has its working directory inside it.
+
+The local branch is deleted with the worktree. The remote branch is deleted only
+with `delete_remote_branch`, and only if it still points at the merged commit.
+This cleaner needs `git` and an authenticated [`gh`](https://cli.github.com).
+
+## System helper (optional, root)
+
+A few leftovers belong to root: the installer macOS leaves behind after an
+update (tens of gigabytes), rotated system logs, and old diagnostic reports.
+The helper is a LaunchDaemon that removes those once a day.
+
+```sh
+mac-pump system run --dry-run     # preview, no privileges needed
+sudo mac-pump system install      # add the daily helper
+sudo mac-pump system uninstall    # remove it
+```
+
+It is designed to hold as little privilege as a root job can:
+
+- It runs a fixed list of three tasks. It takes no arguments, reads no config
+  file, and opens no socket, so nothing an unprivileged process controls reaches it.
+- The binary is copied to `/Library/PrivilegedHelperTools`, owned by root.
+  Homebrew's prefix is writable by your user, and a root job must not run a file
+  you (or malware running as you) can replace. After an upgrade, run
+  `sudo mac-pump system install` again; `mac-pump system status` tells you when.
+- Installer data is only removed when every file in it is older than 14 days, so
+  an update that is being staged is never touched.
+
+## Why did my free space not go up?
+
+Time Machine takes a local snapshot every hour and keeps it for a day. A
+snapshot holds every block that existed when it was taken, so files deleted
+afterwards keep their space until it expires. macOS drops snapshots by itself
+when space runs out, and `mac-pump clean` thins them once free space is under
+`low_disk_gb`.
+
+## Uninstall
+
+```sh
+brew services stop mac-pump
+sudo mac-pump system uninstall    # only if you installed the helper
+brew uninstall mac-pump
+rm -rf ~/.config/mac-pump
+```
+
+## Contributing
+
+Issues and pull requests are welcome. A new cleaner is one entry in
+`cleaners.go`; it must only remove data that can be regenerated, and it must
+respect `--dry-run`.
+
+```sh
+go test ./...
+go run . scan
+```
+
+## License
+
+[MIT](LICENSE)
