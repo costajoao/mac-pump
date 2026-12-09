@@ -154,8 +154,8 @@ This cleaner needs `git` and an authenticated [`gh`](https://cli.github.com).
 ## System helper (optional, root)
 
 A few leftovers belong to root: the installer macOS leaves behind after an
-update (tens of gigabytes), rotated system logs, and old diagnostic reports.
-The helper is a LaunchDaemon that removes those once a day.
+update (tens of gigabytes) and rotated system logs. The helper is a
+LaunchDaemon that removes those once a day.
 
 ```sh
 mac-pump system run --dry-run     # preview, no privileges needed
@@ -165,12 +165,15 @@ sudo mac-pump system uninstall    # remove it
 
 It is designed to hold as little privilege as a root job can:
 
-- It runs a fixed list of three tasks. It takes no arguments, reads no config
+- It runs a fixed list of two tasks. It takes no arguments, reads no config
   file, and opens no socket, so nothing an unprivileged process controls reaches it.
 - The binary is copied to `/Library/PrivilegedHelperTools`, owned by root.
   Homebrew's prefix is writable by your user, and a root job must not run a file
   you (or malware running as you) can replace. After an upgrade, run
   `sudo mac-pump system install` again; `mac-pump system status` tells you when.
+- It only deletes inside folders that root alone can write. A log folder owned
+  by a service account is skipped, because whoever can write a folder could
+  redirect a root delete with a symlink.
 - Installer data is only removed when every file in it is older than 14 days, so
   an update that is being staged is never touched.
 

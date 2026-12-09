@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +24,8 @@ const (
 	daemonLog   = "/var/log/mac-pump-system.log"
 )
 
+const systemLogs = "/private/var/log"
+
 var rotatedLog = regexp.MustCompile(`\.(gz|bz2|[0-9]+)$`)
 
 // systemRun performs the root-only cleanup. A dry run needs no privileges.
@@ -30,38 +33,69 @@ func systemRun(dry bool) error {
 	if !dry && os.Geteuid() != 0 {
 		return fmt.Errorf("needs root: sudo mac-pump system run (or preview with --dry-run)")
 	}
-	remove := func(path string) {
-		if dry {
+	report := func(path string, err error) {
+		switch {
+		case dry:
 			logf("  would delete: %s", path)
-			return
-		}
-		// SIP-protected leftovers fail here even for root; that is expected.
-		if err := os.RemoveAll(path); err != nil {
+		case err != nil:
+			// SIP-protected leftovers fail here even for root; that is expected.
 			logf("  kept (protected): %s", path)
-			return
+		default:
+			logf("  delete: %s", path)
 		}
-		logf("  delete: %s", path)
 	}
 
 	logf("macOS installer data older than 14 days")
-	if entries, err := os.ReadDir(installerData); err == nil && allOlderThan(entries, 14*24*time.Hour) {
+	if entries, err := os.ReadDir(installerData); err == nil && rootOnly(installerData, installerData) &&
+		allOlderThan(entries, 14*24*time.Hour) {
 		for _, d := range entries {
-			remove(filepath.Join(installerData, d.Name()))
+			path := filepath.Join(installerData, d.Name())
+			var err error
+			if !dry {
+				err = os.RemoveAll(path) // does not follow symlinks
+			}
+			report(path, err)
 		}
 	}
 
 	logf("rotated system logs older than 30 days")
-	for _, f := range olderThan("/private/var/log", 30*24*time.Hour) {
-		if rotatedLog.MatchString(f) {
-			remove(f)
+	for _, f := range olderThan(systemLogs, 30*24*time.Hour) {
+		// Some log folders belong to service accounts. Whoever can write a
+		// folder can swap it for a symlink between the walk and the delete,
+		// so only folders that root alone can change are cleaned.
+		if !rotatedLog.MatchString(f) || !rootOnly(systemLogs, filepath.Dir(f)) {
+			continue
 		}
-	}
-
-	logf("diagnostic reports older than 30 days")
-	for _, f := range olderThan("/Library/Logs/DiagnosticReports", 30*24*time.Hour) {
-		remove(f)
+		var err error
+		if !dry {
+			err = os.Remove(f)
+		}
+		report(f, err)
 	}
 	return nil
+}
+
+// rootOnly reports whether dir, and every folder from it up to base, is a real
+// directory owned by root that nobody else can write. Inside such a chain no
+// unprivileged process can replace a path component, so deleting by path is safe.
+func rootOnly(base, dir string) bool {
+	for {
+		fi, err := os.Lstat(dir)
+		if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 {
+			return false
+		}
+		if dir == base {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false // walked past base: dir was not under it
+		}
+		dir = parent
+	}
 }
 
 // allOlderThan guards against deleting an update that is being staged right now.

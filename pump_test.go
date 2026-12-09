@@ -162,3 +162,22 @@ func TestAllOlderThan(t *testing.T) {
 		t.Error("an empty folder is nothing to remove")
 	}
 }
+
+func TestRootOnly(t *testing.T) {
+	// A folder owned by the test user is never root-only, and neither is a symlink to one.
+	dir := t.TempDir()
+	if rootOnly(dir, dir) && os.Geteuid() != 0 {
+		t.Error("a user-owned folder must not be trusted")
+	}
+	link := filepath.Join(dir, "link")
+	os.Symlink("/private/var/log", link)
+	if rootOnly(link, link) {
+		t.Error("a symlink must not be trusted")
+	}
+	if !rootOnly("/private/var", "/private/var/log") {
+		t.Error("/private/var/log is root-owned and not group-writable")
+	}
+	if rootOnly("/private/var/log", "/private/tmp") {
+		t.Error("a folder outside base must not be trusted")
+	}
+}
