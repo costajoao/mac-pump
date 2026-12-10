@@ -211,7 +211,7 @@ func cmdScan(e *env, deep bool) {
 		fmt.Printf("\n%s %s\n", bold("System areas"), dim("(measured by the root helper "+ago(r.Generated)+")"))
 		printAreas(r)
 	} else {
-		fmt.Println("\n" + dim("System areas need root to measure: `sudo mac-pump system scan` once, or `sudo mac-pump system install` for a daily report."))
+		fmt.Println("\n" + dim("System areas need root to measure. Run `sudo mac-pump system scan` once,\nor `sudo mac-pump system install` for a daily report."))
 	}
 
 	if apps := topMemory(output("ps", "-axo", "rss=,comm=")); len(apps) > 0 {
