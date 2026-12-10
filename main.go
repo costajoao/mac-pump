@@ -36,18 +36,24 @@ Usage:
 `
 
 func main() {
+	args := os.Args[1:]
+	cmd := "scan"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	if cmd == "system" {
+		// The root helper is started by launchd with no HOME, and as root it
+		// must never look up a program in a folder a user can write to.
+		os.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+		cmdSystem(args)
+		return
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fail(err)
 	}
 	// launchd starts jobs with a bare PATH; the tools we call live here.
 	os.Setenv("PATH", "/opt/homebrew/bin:/usr/local/bin:"+filepath.Join(home, ".local/bin")+":"+os.Getenv("PATH")+":/usr/bin:/bin:/usr/sbin:/sbin")
-
-	args := os.Args[1:]
-	cmd := "scan"
-	if len(args) > 0 {
-		cmd, args = args[0], args[1:]
-	}
 	switch cmd {
 	case "version", "--version", "-v":
 		fmt.Println(version)
@@ -82,8 +88,6 @@ func main() {
 		}
 	case "config":
 		cmdConfig(home, len(args) > 0 && args[0] == "init")
-	case "system":
-		cmdSystem(args)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

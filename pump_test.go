@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -609,5 +610,18 @@ func TestReportRoundTrip(t *testing.T) {
 func TestSnapshotCount(t *testing.T) {
 	if snapshotCount(1) != "1 local Time Machine snapshot" || snapshotCount(3) != "3 local Time Machine snapshots" {
 		t.Error("wrong plural")
+	}
+}
+
+// launchd starts the root helper with an empty environment: no HOME, no PATH.
+func TestSystemCommandRunsWithoutEnvironment(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "mac-pump")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	cmd := exec.Command(bin, "system", "run", "--dry-run")
+	cmd.Env = []string{}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("helper failed with an empty environment: %v %s", err, out)
 	}
 }
