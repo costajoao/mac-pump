@@ -162,7 +162,14 @@ func TestDeepFolders(t *testing.T) {
 			t.Errorf("missing %s in %v", want, got)
 		}
 	}
-	for _, never := range []string{"~/Library", "~/Library/Caches", "~/Library/CloudStorage", "~/Library/CloudStorage/Drive"} {
+	// /dev is always another device: a mount inside home must be left out.
+	os.Symlink("/dev", filepath.Join(home, "link-to-dev"))
+	if home2, ok := device(home); ok {
+		if dev, _ := device("/dev"); dev == home2 {
+			t.Skip("/dev is on the same device here")
+		}
+	}
+	for _, never := range []string{"~/Library", "~/Library/Caches", "~/Library/CloudStorage", "~/Library/CloudStorage/Drive", "~/link-to-dev"} {
 		if got[never] {
 			t.Errorf("%s must not be measured as one folder", never)
 		}

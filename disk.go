@@ -82,10 +82,15 @@ func dirSizesOnce(paths []string, seen *sync.Map) map[string]int64 {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for _, p := range paths {
-		if _, seen := out[p]; seen {
+		mu.Lock()
+		_, dup := out[p]
+		if !dup {
+			out[p] = -1
+		}
+		mu.Unlock()
+		if dup {
 			continue
 		}
-		out[p] = -1
 		if _, err := os.Lstat(p); err != nil {
 			continue
 		}
@@ -152,15 +157,29 @@ func deepFolders(home string) []string {
 	for _, c := range append(append([]string{}, containers...), skipDeep...) {
 		skip[filepath.Join(home, c)] = true
 	}
+	homeDev, ok := device(home)
+	if !ok {
+		return nil
+	}
 	var out []string
 	for _, dir := range append([]string{""}, containers...) {
 		entries, _ := os.ReadDir(filepath.Join(home, dir))
 		for _, d := range entries {
 			p := filepath.Join(home, dir, d.Name())
-			if d.IsDir() && !skip[p] {
+			// A folder on another volume is a mount: a network share or a VM's
+			// file bridge. Walking one can hang, and it is not this disk anyway.
+			if dev, ok := device(p); d.IsDir() && !skip[p] && ok && dev == homeDev {
 				out = append(out, p)
 			}
 		}
 	}
 	return out
+}
+
+func device(path string) (int32, bool) {
+	var st syscall.Stat_t
+	if err := syscall.Lstat(path, &st); err != nil {
+		return 0, false
+	}
+	return st.Dev, true
 }
