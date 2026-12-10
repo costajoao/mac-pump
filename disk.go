@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,4 +183,38 @@ func device(path string) (int32, bool) {
 		return 0, false
 	}
 	return st.Dev, true
+}
+
+type appMemory struct {
+	name  string
+	bytes int64
+}
+
+// topMemory sums resident memory per app from `ps -axo rss=,comm=` and returns
+// the five largest above 500 MB. Helper processes count toward their app.
+func topMemory(ps string) []appMemory {
+	sum := map[string]int64{}
+	for _, line := range strings.Split(ps, "\n") {
+		kb, path, ok := strings.Cut(strings.TrimSpace(line), " ")
+		n, err := strconv.ParseInt(kb, 10, 64)
+		if !ok || err != nil {
+			continue
+		}
+		name := filepath.Base(path)
+		if app, _, found := strings.Cut(path, ".app/"); found {
+			name = filepath.Base(app)
+		}
+		sum[name] += n * 1024
+	}
+	var out []appMemory
+	for name, b := range sum {
+		if b >= gb/2 {
+			out = append(out, appMemory{name, b})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].bytes > out[j].bytes })
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
 }

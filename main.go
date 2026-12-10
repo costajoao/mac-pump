@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const usage = `mac-pump keeps a developer Mac from filling up.
@@ -24,6 +25,7 @@ Usage:
   mac-pump clean [flags]       remove regenerable data
       --dry-run                print what would happen, change nothing
       --aggressive             also run the low-disk cleaners now
+      --scheduled              for the hourly service: run only when a run is due
   mac-pump config [init]       show the effective config, or write a default file
   mac-pump system <command>    optional root helper for system-level leftovers
       scan                     measure system areas (complete only with sudo)
@@ -60,8 +62,24 @@ func main() {
 		fs := flag.NewFlagSet("clean", flag.ExitOnError)
 		dry := fs.Bool("dry-run", false, "print what would happen, change nothing")
 		aggressive := fs.Bool("aggressive", false, "also run the low-disk cleaners now")
+		scheduled := fs.Bool("scheduled", false, "for the hourly service: run only when a run is due")
 		_ = fs.Parse(args)
-		cmdClean(newEnv(home, *dry, *aggressive))
+		e := newEnv(home, *dry, *aggressive)
+		stamp := filepath.Join(filepath.Dir(configPath(home)), "last-run")
+		if *scheduled {
+			var last time.Time
+			if info, err := os.Stat(stamp); err == nil {
+				last = info.ModTime()
+			}
+			if !due(last, time.Now(), e.low) {
+				return
+			}
+		}
+		cmdClean(e)
+		if *scheduled && !e.dry {
+			_ = os.MkdirAll(filepath.Dir(stamp), 0o755)
+			_ = os.WriteFile(stamp, nil, 0o644)
+		}
 	case "config":
 		cmdConfig(home, len(args) > 0 && args[0] == "init")
 	case "system":
@@ -75,6 +93,16 @@ func main() {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "mac-pump:", err)
 	os.Exit(1)
+}
+
+// due decides whether the hourly service should clean now: once a day, or
+// every 6 hours while the disk is low, so a disk that fills in the afternoon
+// does not wait for tomorrow and a disk that stays low is not scrubbed hourly.
+func due(last, now time.Time, low bool) bool {
+	if low {
+		return now.Sub(last) >= 6*time.Hour
+	}
+	return now.Sub(last) >= 23*time.Hour
 }
 
 func newEnv(home string, dry, aggressive bool) *env {
@@ -169,6 +197,13 @@ func cmdScan(e *env, deep bool) {
 		printAreas(r)
 	} else {
 		fmt.Println("\n" + dim("System areas need root to measure: `sudo mac-pump system scan` once, or `sudo mac-pump system install` for a daily report."))
+	}
+
+	if apps := topMemory(output("ps", "-axo", "rss=,comm=")); len(apps) > 0 {
+		fmt.Printf("\n%s %s\n", bold("Memory"), dim("(report only; quit or restart an app to get it back)"))
+		for _, a := range apps {
+			fmt.Printf("  %9s  %s\n", human(a.bytes), printable(a.name))
+		}
 	}
 
 	if found := findings(e.home); len(found) > 0 {

@@ -72,7 +72,7 @@
 
   <div class="hero">
     <h1>Your Mac is not full of files.<br>It is full of <span>caches</span>.</h1>
-    <p class="lede">mac-pump shows where a developer Mac's disk went and pumps out what can be regenerated. One small Go binary, run once a day.</p>
+    <p class="lede">mac-pump shows where a developer Mac's disk went and pumps out what can be regenerated. One small Go binary that runs once a day, sooner when the disk runs low.</p>
     <div class="install">
       <code id="cmd">brew install costajoao/tap/mac-pump</code>
       <button type="button" id="copy">Copy</button>
@@ -89,7 +89,7 @@
       <div class="card"><h3>Merged worktrees</h3><p>Removes a git worktree only when it is clean, idle, unused and every local commit is inside a merged pull request.</p></div>
       <div class="card"><h3>Containers, carefully</h3><p>Untagged images and old build cache go every day. Unused images wait until the disk is low. Volumes are never touched.</p></div>
       <div class="card"><h3>Snapshot aware</h3><p>Time Machine local snapshots hold deleted data for up to a day. mac-pump tells you, and thins them when space is short.</p></div>
-      <div class="card"><h3>Unattended</h3><p>One run a day through Homebrew services, a dry-run mode that changes nothing, and a plain log of what happened.</p></div>
+      <div class="card"><h3>Unattended</h3><p>One run a day through Homebrew services, sooner when the disk runs low, a dry-run mode that changes nothing, and a plain log of what happened.</p></div>
     </div>
   </section>
 
@@ -104,7 +104,7 @@ mac-pump
 <span class="c"># preview, change nothing</span>
 mac-pump clean --dry-run
 
-<span class="c"># do it, then every day at 12:30</span>
+<span class="c"># do it, then keep it running unattended</span>
 mac-pump clean
 brew services start mac-pump</pre>
       </div>

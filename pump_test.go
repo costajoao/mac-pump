@@ -415,3 +415,35 @@ func TestCoarseReport(t *testing.T) {
 		t.Errorf("want rounded sizes and no small areas, got %+v", r.Areas)
 	}
 }
+
+func TestDue(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		ago  time.Duration
+		low  bool
+		want bool
+	}{
+		{time.Hour, false, false}, {24 * time.Hour, false, true},
+		{time.Hour, true, false}, {7 * time.Hour, true, true}, {7 * time.Hour, false, false},
+	}
+	for _, c := range cases {
+		if got := due(now.Add(-c.ago), now, c.low); got != c.want {
+			t.Errorf("due(%v ago, low=%v) = %v", c.ago, c.low, got)
+		}
+	}
+	if !due(time.Time{}, now, false) {
+		t.Error("a first run is always due")
+	}
+}
+
+func TestTopMemory(t *testing.T) {
+	ps := ` 600000 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+ 700000 /Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+ 900000 /opt/homebrew/bin/node
+ 100 /usr/sbin/small
+garbage`
+	got := topMemory(ps)
+	if len(got) != 2 || got[0].name != "Google Chrome" || got[0].bytes != 1300000*1024 || got[1].name != "node" {
+		t.Errorf("topMemory = %+v", got)
+	}
+}

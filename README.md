@@ -35,7 +35,7 @@ mac-pump is built for that machine:
 - **Adapts to the machine.** Only the tools you have installed are considered,
   each one is asked where its data lives, and `scan --deep` ranks every folder
   in your home so nothing large stays invisible.
-- **Runs unattended.** One daily run, a dry-run mode, and a log.
+- **Runs unattended.** One run a day, sooner when the disk runs low, a dry-run mode, and a log.
 - **Small on purpose.** One static binary, standard library only, no telemetry,
   no network access of its own.
 
@@ -64,7 +64,9 @@ mac-pump clean              # do it
   <img src="docs/assets/clean.svg" alt="mac-pump clean --dry-run output" width="520">
 </p>
 
-Run it every day at 12:30 with Homebrew services:
+Run it unattended with Homebrew services. The service wakes once an hour, checks
+free space, and exits unless a run is due: once a day, or every 6 hours while
+the disk is below `low_disk_gb`. Nothing stays in memory between checks.
 
 ```sh
 brew services start mac-pump
