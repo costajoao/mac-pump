@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -292,7 +293,7 @@ func (e *env) ask(fallback, name string, args ...string) string {
 	answer := fallback
 	if have(name) {
 		ctx, cancel := context.WithTimeout(e.context(), 15*time.Second)
-		out, err := exec.CommandContext(ctx, name, args...).Output()
+		out, err := e.command(ctx, name, args...).Output()
 		cancel()
 		if v := strings.TrimSpace(string(out)); err == nil && filepath.IsAbs(v) && !strings.Contains(v, "\n") {
 			answer = filepath.Clean(v)
@@ -303,6 +304,20 @@ func (e *env) ask(fallback, name string, args ...string) string {
 	}
 	e.memo[key] = answer
 	return answer
+}
+
+// command builds every tool invocation. Package managers load config from the
+// working directory, and some of it is executable (a .yarnrc.yml yarnPath, a
+// .pnpmfile.cjs), so running mac-pump inside a cloned repository must not let
+// that repository decide what runs or which path gets cleaned. The home
+// directory is used instead: its config is the user's own.
+func (e *env) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = e.home
+	if cmd.Dir == "" {
+		cmd.Dir = "/"
+	}
+	return cmd
 }
 
 func (e *env) context() context.Context {
@@ -318,6 +333,8 @@ func dockerUp(ctx context.Context) bool {
 	return exec.CommandContext(ctx, "docker", "info").Run() == nil
 }
 
+var storeVersion = regexp.MustCompile(`^v[0-9]+$`)
+
 // oldPnpmStores lists the store folders next to the one pnpm uses now.
 func oldPnpmStores(e *env) []string {
 	current := e.ask("", "pnpm", "store", "path")
@@ -325,10 +342,13 @@ func oldPnpmStores(e *env) []string {
 		return nil
 	}
 	var old []string
-	siblings, _ := filepath.Glob(filepath.Join(filepath.Dir(current), "v[0-9]*"))
-	for _, s := range siblings {
-		if s != current {
-			old = append(old, s)
+	entries, _ := os.ReadDir(filepath.Dir(current))
+	for _, d := range entries {
+		p := filepath.Join(filepath.Dir(current), d.Name())
+		// Only a folder that is named and laid out like a pnpm store counts.
+		if p != current && d.IsDir() && storeVersion.MatchString(d.Name()) &&
+			(anyExists([]string{filepath.Join(p, "files"), filepath.Join(p, "index")})) {
+			old = append(old, p)
 		}
 	}
 	return old
@@ -379,7 +399,7 @@ func (e *env) exec(name string, args ...string) {
 		return
 	}
 	logf("  run: %s", line)
-	if out, err := exec.CommandContext(e.context(), name, args...).CombinedOutput(); err != nil && e.context().Err() == nil {
+	if out, err := e.command(e.context(), name, args...).CombinedOutput(); err != nil && e.context().Err() == nil {
 		logf("  failed: %v %s", err, lastLine(out))
 	}
 }

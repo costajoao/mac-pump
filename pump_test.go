@@ -326,3 +326,33 @@ func TestNewestChange(t *testing.T) {
 		t.Errorf("a recent write two levels down should count, got %v", got)
 	}
 }
+
+func TestCommandsNeverRunInTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	e := &env{home: home}
+	if got := e.command(context.Background(), "true").Dir; got != home {
+		t.Errorf("tools must run from home, not the current repository: got %q", got)
+	}
+	// pwd reports where the tool really ran.
+	if got := e.ask("/fallback", "pwd"); got == "/fallback" || filepath.Base(got) != filepath.Base(home) {
+		t.Errorf("ask ran in %q, want the home directory", got)
+	}
+}
+
+func TestOldPnpmStoresOnlyMatchesStores(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs a shell")
+	}
+	root := t.TempDir()
+	for _, d := range []string{"v11/files", "v10/index", "v3/files", "v2-notes", "vault", "v9"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	e := &env{home: root, memo: map[string]string{"pnpm store path": filepath.Join(root, "v11")}}
+	got := map[string]bool{}
+	for _, p := range oldPnpmStores(e) {
+		got[filepath.Base(p)] = true
+	}
+	if !got["v10"] || !got["v3"] || len(got) != 2 {
+		t.Errorf("want only v10 and v3 (store layout, not the current one), got %v", got)
+	}
+}
