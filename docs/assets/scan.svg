@@ -1,43 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="795" height="768" viewBox="0 0 795 768" role="img" aria-label="mac-pump scan terminal output">
-<rect width="795" height="768" rx="10" fill="#0d1117"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="795" height="868" viewBox="0 0 795 868" role="img" aria-label="mac-pump scan terminal output">
+<rect width="795" height="868" rx="10" fill="#0d1117"/>
 <rect width="795" height="30" rx="10" fill="#161b22"/><rect y="20" width="795" height="10" fill="#161b22"/>
 <circle cx="18" cy="15" r="5.5" fill="#ff5f57"/><circle cx="36" cy="15" r="5.5" fill="#febc2e"/><circle cx="54" cy="15" r="5.5" fill="#28c840"/>
 <text x="397.5" y="19" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#7d8590">mac-pump scan</text>
 <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13.4" fill="#d7dae0">
 <text x="22" y="60" xml:space="preserve"><tspan fill="#56d364" font-weight="700">$ </tspan><tspan fill="#d7dae0" font-weight="700">mac-pump scan</tspan></text>
 <text x="22" y="80" xml:space="preserve"><tspan></tspan></text>
-<text x="22" y="100" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">mac-pump 0.1.0</tspan><tspan></tspan></text>
+<text x="22" y="100" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">mac-pump 0.2.0</tspan><tspan></tspan></text>
 <text x="22" y="120" xml:space="preserve"><tspan></tspan></text>
-<text x="22" y="140" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Disk</tspan><tspan>  494.4 GB total · 424.0 GB used · 70.4 GB free (14%)</tspan></text>
+<text x="22" y="140" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Disk</tspan><tspan>  494.4 GB total · 400.0 GB used · 94.4 GB free (19%)</tspan></text>
 <text x="22" y="160" xml:space="preserve"><tspan></tspan></text>
 <text x="22" y="180" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Cleanup plan</tspan><tspan></tspan></text>
-<text x="22" y="200" xml:space="preserve"><tspan fill="#7d8590">  go-build           4.8 GB  </tspan><tspan fill="#7d8590">keep   under the 10 GB limit</tspan></text>
-<text x="22" y="220" xml:space="preserve"><tspan>  pnpm              34.8 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune packages no project references</tspan></text>
-<text x="22" y="240" xml:space="preserve"><tspan>  uv                 2.0 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune unused entries</tspan></text>
-<text x="22" y="260" xml:space="preserve"><tspan fill="#7d8590">  npm                1.4 GB  </tspan><tspan fill="#7d8590">keep   under the 5 GB limit</tspan></text>
-<text x="22" y="280" xml:space="preserve"><tspan fill="#7d8590">  poetry           417.3 MB  </tspan><tspan fill="#7d8590">keep   under the 2 GB limit</tspan></text>
-<text x="22" y="300" xml:space="preserve"><tspan>  homebrew         640.0 MB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  brew cleanup, older than 7 days</tspan></text>
-<text x="22" y="320" xml:space="preserve"><tspan>  docker                  -  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune, never volumes</tspan></text>
-<text x="22" y="340" xml:space="preserve"><tspan>  browser-clones     2.2 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  delete stale clones</tspan></text>
-<text x="22" y="360" xml:space="preserve"><tspan>  gcloud-logs      335.8 MB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  delete logs older than 30 days</tspan></text>
-<text x="22" y="380" xml:space="preserve"><tspan fill="#7d8590">  docker-unused           -  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
-<text x="22" y="400" xml:space="preserve"><tspan fill="#7d8590">  go-modcache       10.8 GB  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
-<text x="22" y="420" xml:space="preserve"><tspan fill="#7d8590">  snapshots               -  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
-<text x="22" y="440" xml:space="preserve"><tspan fill="#7d8590">  worktrees               -  </tspan><tspan fill="#7d8590">keep   off (set worktrees.enabled and worktrees.roots)</tspan></text>
-<text x="22" y="460" xml:space="preserve"><tspan></tspan></text>
-<text x="22" y="480" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Largest known consumers</tspan><tspan></tspan></text>
-<text x="22" y="500" xml:space="preserve"><tspan>    39.1 GB  ~/Library/pnpm</tspan></text>
-<text x="22" y="520" xml:space="preserve"><tspan>    12.6 GB  ~/Library/Caches</tspan></text>
-<text x="22" y="540" xml:space="preserve"><tspan>    12.4 GB  ~/Library/Application Support/Claude/vm_bundles</tspan></text>
-<text x="22" y="560" xml:space="preserve"><tspan>    10.8 GB  ~/go/pkg</tspan></text>
-<text x="22" y="580" xml:space="preserve"><tspan>     7.8 GB  ~/.npm</tspan></text>
-<text x="22" y="600" xml:space="preserve"><tspan>     5.5 GB  ~/.cache</tspan></text>
-<text x="22" y="620" xml:space="preserve"><tspan>     1.2 GB  ~/.ollama</tspan></text>
-<text x="22" y="640" xml:space="preserve"><tspan></tspan></text>
-<text x="22" y="660" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Worth a look</tspan><tspan></tspan></text>
-<text x="22" y="680" xml:space="preserve"><tspan fill="#e3b341" font-weight="700">  ! </tspan><tspan>18.5 GB of swap in use. A restart returns it; it grows back when memory is short.</tspan></text>
-<text x="22" y="700" xml:space="preserve"><tspan fill="#e3b341" font-weight="700">  ! </tspan><tspan>7 local Time Machine snapshots. Space freed today can stay held for up to 24 hours.</tspan></text>
-<text x="22" y="720" xml:space="preserve"><tspan></tspan></text>
-<text x="22" y="740" xml:space="preserve"><tspan fill="#7d8590">Nothing was changed. Run `mac-pump clean --dry-run` to preview, `mac-pump clean` to apply.</tspan></text>
+<text x="22" y="200" xml:space="preserve"><tspan fill="#7d8590">  go-build            84.9 MB  </tspan><tspan fill="#7d8590">keep   under the 10 GB limit</tspan></text>
+<text x="22" y="220" xml:space="preserve"><tspan>  pnpm                 3.7 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune packages no project references</tspan></text>
+<text x="22" y="240" xml:space="preserve"><tspan fill="#7d8590">  pnpm-old-stores     31.9 GB  </tspan><tspan fill="#7d8590">keep   still used in the last 90 days</tspan></text>
+<text x="22" y="260" xml:space="preserve"><tspan>  uv                   1.9 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune unused entries</tspan></text>
+<text x="22" y="280" xml:space="preserve"><tspan fill="#7d8590">  npm                  2.3 GB  </tspan><tspan fill="#7d8590">keep   under the 5 GB limit</tspan></text>
+<text x="22" y="300" xml:space="preserve"><tspan fill="#7d8590">  yarn                    0 B  </tspan><tspan fill="#7d8590">keep   under the 5 GB limit</tspan></text>
+<text x="22" y="320" xml:space="preserve"><tspan fill="#7d8590">  pip                 40.8 MB  </tspan><tspan fill="#7d8590">keep   under the 2 GB limit</tspan></text>
+<text x="22" y="340" xml:space="preserve"><tspan fill="#7d8590">  poetry             417.3 MB  </tspan><tspan fill="#7d8590">keep   under the 2 GB limit</tspan></text>
+<text x="22" y="360" xml:space="preserve"><tspan>  homebrew           715.4 MB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  brew cleanup, older than 7 days</tspan></text>
+<text x="22" y="380" xml:space="preserve"><tspan>  xcode-derived           0 B  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  delete projects not built for 30 days</tspan></text>
+<text x="22" y="400" xml:space="preserve"><tspan>  xcode-simulators          -  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  simctl delete unavailable</tspan></text>
+<text x="22" y="420" xml:space="preserve"><tspan>  docker                    -  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  prune, never volumes</tspan></text>
+<text x="22" y="440" xml:space="preserve"><tspan>  browser-clones       3.7 GB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  delete stale clones</tspan></text>
+<text x="22" y="460" xml:space="preserve"><tspan>  gcloud-logs        325.5 MB  </tspan><tspan fill="#56d364" font-weight="700">clean</tspan><tspan>  delete logs older than 30 days</tspan></text>
+<text x="22" y="480" xml:space="preserve"><tspan fill="#7d8590">  docker-unused             -  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
+<text x="22" y="500" xml:space="preserve"><tspan fill="#7d8590">  go-modcache          4.1 kB  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
+<text x="22" y="520" xml:space="preserve"><tspan fill="#7d8590">  snapshots                 -  </tspan><tspan fill="#7d8590">keep   only when free space is under 40 GB</tspan></text>
+<text x="22" y="540" xml:space="preserve"><tspan fill="#7d8590">  worktrees                 -  </tspan><tspan fill="#7d8590">keep   off (set worktrees.enabled and worktrees.roots)</tspan></text>
+<text x="22" y="560" xml:space="preserve"><tspan fill="#7d8590">  not on this Mac: bun, cargo, cocoapods, xcode-devices, gradle</tspan></text>
+<text x="22" y="580" xml:space="preserve"><tspan></tspan></text>
+<text x="22" y="600" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Largest known consumers</tspan><tspan></tspan></text>
+<text x="22" y="620" xml:space="preserve"><tspan>    39.8 GB  ~/Library/pnpm</tspan></text>
+<text x="22" y="640" xml:space="preserve"><tspan>    13.1 GB  ~/Library/Caches</tspan></text>
+<text x="22" y="660" xml:space="preserve"><tspan>    12.4 GB  ~/Library/Application Support/Claude/vm_bundles</tspan></text>
+<text x="22" y="680" xml:space="preserve"><tspan>     8.7 GB  ~/.npm</tspan></text>
+<text x="22" y="700" xml:space="preserve"><tspan>     5.5 GB  ~/.cache</tspan></text>
+<text x="22" y="720" xml:space="preserve"><tspan>     1.2 GB  ~/.ollama</tspan></text>
+<text x="22" y="740" xml:space="preserve"><tspan></tspan></text>
+<text x="22" y="760" xml:space="preserve"><tspan fill="#79c0ff" font-weight="700">Worth a look</tspan><tspan></tspan></text>
+<text x="22" y="780" xml:space="preserve"><tspan fill="#e3b341" font-weight="700">  ! </tspan><tspan>17.7 GB of swap in use. A restart returns it; it grows back when memory is short.</tspan></text>
+<text x="22" y="800" xml:space="preserve"><tspan></tspan></text>
+<text x="22" y="820" xml:space="preserve"><tspan fill="#7d8590">Nothing was changed. Run `mac-pump clean --dry-run` to preview, `mac-pump clean` to apply.</tspan></text>
+<text x="22" y="840" xml:space="preserve"><tspan fill="#7d8590">Something missing from the list? `mac-pump scan --deep` ranks every folder in your home.</tspan></text>
 </g>
 </svg>

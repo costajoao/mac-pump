@@ -15,9 +15,12 @@ type Config struct {
 	// Below this much free space the aggressive cleaners also run.
 	LowDiskGB int `json:"low_disk_gb"`
 	// Caches that are only wiped once they pass a size, so builds stay warm.
-	GoBuildMaxGB     int `json:"go_build_max_gb"`
-	NpmCacheMaxGB    int `json:"npm_cache_max_gb"`
-	PoetryCacheMaxGB int `json:"poetry_cache_max_gb"`
+	// Keys are cleaner names; a cleaner without an entry has no limit.
+	LimitsGB map[string]int `json:"limits_gb"`
+	// Deprecated since 0.2.0: read for one release, use limits_gb instead.
+	GoBuildMaxGB     *int `json:"go_build_max_gb,omitempty"`
+	NpmCacheMaxGB    *int `json:"npm_cache_max_gb,omitempty"`
+	PoetryCacheMaxGB *int `json:"poetry_cache_max_gb,omitempty"`
 	// Cleaner names to skip entirely.
 	Disable []string `json:"disable"`
 	// Extra directories to measure in `scan`.
@@ -37,12 +40,12 @@ type WorktreesConfig struct {
 
 func defaultConfig() Config {
 	return Config{
-		LowDiskGB:        40,
-		GoBuildMaxGB:     10,
-		NpmCacheMaxGB:    5,
-		PoetryCacheMaxGB: 2,
-		Disable:          []string{},
-		Watch:            []string{},
+		LowDiskGB: 40,
+		LimitsGB: map[string]int{
+			"go-build": 10, "npm": 5, "yarn": 5, "bun": 5, "cargo": 5, "pip": 2, "poetry": 2, "cocoapods": 2,
+		},
+		Disable: []string{},
+		Watch:   []string{},
 		Worktrees: WorktreesConfig{Roots: []string{}, IdleDays: 2, Disposable: []string{
 			"node_modules", "dist", "build", "out", "target", "coverage", "tmp",
 			".next", ".nuxt", ".svelte-kit", ".turbo", ".vite", ".parcel-cache", ".cache",
@@ -74,6 +77,12 @@ func loadConfig(path string) (Config, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	for name, old := range map[string]**int{"go-build": &cfg.GoBuildMaxGB, "npm": &cfg.NpmCacheMaxGB, "poetry": &cfg.PoetryCacheMaxGB} {
+		if *old != nil {
+			cfg.LimitsGB[name] = **old
+			*old = nil // never written back
+		}
 	}
 	return cfg, nil
 }

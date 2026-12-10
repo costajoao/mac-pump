@@ -29,27 +29,54 @@ func diskSpace() (free, total int64) {
 	return int64(st.Bavail) * int64(st.Bsize), int64(st.Blocks) * int64(st.Bsize)
 }
 
-// dirSize returns the on-disk size of a path. Symlinks are not followed, and
-// unreadable entries count as zero. APFS clones are counted once per file, so
-// cloned trees look bigger than the space they really hold.
-func dirSize(path string) int64 {
+// dirSize returns the on-disk size of a path. Symlinks are not followed,
+// unreadable entries count as zero, and the walk stays on the starting volume
+// so a network mount or cloud folder is never traversed. APFS clones are
+// counted once per file, so cloned trees look bigger than the space they hold.
+func dirSize(path string) int64 { return dirSizeOnce(path, nil) }
+
+// dirSizeOnce is dirSize with hard links counted a single time across every
+// call that shares seen. Package stores hard-link the same file into many
+// projects; without this a whole-home scan adds up to more than the disk.
+func dirSizeOnce(path string, seen *sync.Map) int64 {
 	var total int64
+	var dev int32
+	first := true
 	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if info, err := d.Info(); err == nil {
-			if st, ok := info.Sys().(*syscall.Stat_t); ok {
-				total += st.Blocks * 512
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil
+		}
+		if first {
+			dev, first = st.Dev, false
+		} else if st.Dev != dev {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if seen != nil && st.Nlink > 1 && !d.IsDir() {
+			if _, dup := seen.LoadOrStore(st.Ino, struct{}{}); dup {
+				return nil
 			}
 		}
+		total += st.Blocks * 512
 		return nil
 	})
 	return total
 }
 
 // dirSizes measures many paths at once; missing paths report -1.
-func dirSizes(paths []string) map[string]int64 {
+func dirSizes(paths []string) map[string]int64 { return dirSizesOnce(paths, nil) }
+
+func dirSizesOnce(paths []string, seen *sync.Map) map[string]int64 {
 	out := make(map[string]int64, len(paths))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -66,7 +93,7 @@ func dirSizes(paths []string) map[string]int64 {
 		go func(p string) {
 			defer wg.Done()
 			sem <- struct{}{}
-			n := dirSize(p)
+			n := dirSizeOnce(p, seen)
 			<-sem
 			mu.Lock()
 			out[p] = n
@@ -109,4 +136,31 @@ func parseSize(s string) int64 {
 
 func localSnapshots() int {
 	return strings.Count(output("tmutil", "listlocalsnapshots", "/"), "com.apple.TimeMachine")
+}
+
+// Folders that hold many unrelated things: the deep scan reports their
+// children instead of one opaque total.
+var containers = []string{"Library", "Library/Application Support", "Library/Containers", "Library/Group Containers", "Library/Caches", "Library/Developer"}
+
+// Never walked: listing these can trigger downloads or permission prompts.
+var skipDeep = []string{"Library/CloudStorage", "Library/Mobile Documents", ".Trash"}
+
+// deepFolders lists every folder to measure for `scan --deep`: the children
+// of home, with container folders replaced by their own children.
+func deepFolders(home string) []string {
+	skip := map[string]bool{}
+	for _, c := range append(append([]string{}, containers...), skipDeep...) {
+		skip[filepath.Join(home, c)] = true
+	}
+	var out []string
+	for _, dir := range append([]string{""}, containers...) {
+		entries, _ := os.ReadDir(filepath.Join(home, dir))
+		for _, d := range entries {
+			p := filepath.Join(home, dir, d.Name())
+			if d.IsDir() && !skip[p] {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }

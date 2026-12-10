@@ -32,6 +32,9 @@ mac-pump is built for that machine:
 - **Knows why free space does not come back.** Time Machine local snapshots hold
   deleted data for up to 24 hours; mac-pump tells you, and thins them when the
   disk is actually low.
+- **Adapts to the machine.** Only the tools you have installed are considered,
+  each one is asked where its data lives, and `scan --deep` ranks every folder
+  in your home so nothing large stays invisible.
 - **Runs unattended.** One daily run, a dry-run mode, and a log.
 - **Small on purpose.** One static binary, standard library only, no telemetry,
   no network access of its own.
@@ -52,6 +55,7 @@ go install github.com/costajoao/mac-pump@latest
 
 ```sh
 mac-pump                    # read-only report: where the disk went, what a cleanup would do
+mac-pump scan --deep        # also rank every folder in your home (takes a few minutes)
 mac-pump clean --dry-run    # preview a cleanup, change nothing
 mac-pump clean              # do it
 ```
@@ -77,17 +81,32 @@ Everything here can be rebuilt or downloaded again.
 | --- | --- | --- |
 | `go-build` | Go build cache | At 10 GB or more |
 | `pnpm` | pnpm store | Always: only unreferenced packages |
+| `pnpm-old-stores` | Stores left by older pnpm versions, which pnpm never prunes | Unused for 90 days |
 | `uv` | uv cache | Always: only unused entries |
 | `npm` | npm cache | At 5 GB or more |
+| `yarn` | Yarn cache | At 5 GB or more |
+| `bun` | Bun install cache | At 5 GB or more |
+| `pip` | pip cache | At 2 GB or more |
 | `poetry` | Poetry downloads (virtualenvs are kept) | At 2 GB or more |
+| `cargo` | Cargo registry and git checkouts | At 5 GB or more |
+| `cocoapods` | CocoaPods cache | At 2 GB or more |
 | `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
+| `xcode-derived` | Xcode DerivedData | Projects not built for 30 days |
+| `xcode-devices` | Xcode device support files | Versions unused for 90 days |
+| `xcode-simulators` | Simulators whose runtime is gone | Always |
 | `docker` | Untagged images, build cache older than 7 days | Always, if Docker is running |
 | `browser-clones` | App clones Chromium browsers leave after an unclean exit | Always: never one a running browser needs |
 | `gcloud-logs` | gcloud CLI logs, which are never rotated | Always: older than 30 days |
 | `docker-unused` | Images unused for 14 days | Low disk only |
 | `go-modcache` | Go module cache | Low disk only |
+| `gradle` | Gradle caches | Low disk only |
 | `snapshots` | Time Machine local snapshots | Low disk only |
 | `worktrees` | Merged git worktrees | Opt-in, see below |
+
+A cleaner only shows up when its tool is installed and its data exists. mac-pump
+asks each tool where it keeps its data (`pnpm store path`, `uv cache dir`,
+`npm config get cache`, `brew --cache`, `go env GOCACHE` and so on) instead of
+assuming the default location, so a relocated cache is still found.
 
 "Low disk" means less than 40 GB free, or `mac-pump clean --aggressive`.
 
@@ -118,9 +137,7 @@ mac-pump config         # shows the effective configuration
 ```json
 {
   "low_disk_gb": 40,
-  "go_build_max_gb": 10,
-  "npm_cache_max_gb": 5,
-  "poetry_cache_max_gb": 2,
+  "limits_gb": { "go-build": 10, "npm": 5, "cargo": 5 },
   "disable": ["homebrew"],
   "watch": ["~/Library/Application Support/SomeVM"],
   "worktrees": {
@@ -132,7 +149,8 @@ mac-pump config         # shows the effective configuration
 }
 ```
 
-`disable` takes cleaner names from the table above. `watch` adds directories to
+`limits_gb` sets the size at which a cache is cleared, per cleaner; entries you
+leave out keep their default. `disable` takes cleaner names from the table above. `watch` adds directories to
 the size report. An unknown key is an error, so a typo cannot silently turn a
 safety setting off.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -59,27 +60,112 @@ func TestPRContaining(t *testing.T) {
 
 func TestPlan(t *testing.T) {
 	e := &env{cfg: defaultConfig()}
-	limited := cleaner{name: "x", action: "wipe", limitGB: func(c Config) int { return c.GoBuildMaxGB }}
-	if run, _ := limited.plan(e, 9*gb); run {
+	limited := cleaner{name: "go-build", action: "wipe"}
+	if run, _, _ := limited.plan(e, 9*gb, true); run {
 		t.Error("under the limit must not run")
 	}
-	if run, _ := limited.plan(e, 10*gb); !run {
+	if run, _, _ := limited.plan(e, 10*gb, true); !run {
 		t.Error("at the limit must run")
 	}
 	low := cleaner{name: "y", lowOnly: true}
-	if run, _ := low.plan(e, 0); run {
+	if run, _, _ := low.plan(e, 0, true); run {
 		t.Error("low-disk cleaner must not run with a healthy disk")
 	}
 	e.low = true
-	if run, _ := low.plan(e, 0); !run {
+	if run, _, _ := low.plan(e, 0, true); !run {
 		t.Error("low-disk cleaner must run when the disk is low")
 	}
 	e.cfg.Disable = []string{"y"}
-	if run, _ := low.plan(e, 0); run {
+	if run, _, _ := low.plan(e, 0, true); run {
 		t.Error("disabled cleaner must not run")
 	}
-	if run, reason := (cleaner{name: "z", need: "no-such-binary-xyz"}).plan(e, 0); run || reason == "" {
-		t.Error("missing binary must not run and must say why")
+	if run, reason, absent := (cleaner{name: "z", need: "no-such-binary-xyz"}).plan(e, 0, true); run || reason == "" || !absent {
+		t.Error("missing binary must not run, must say why, and must count as absent")
+	}
+	withPaths := cleaner{name: "p", paths: func(*env) []string { return nil }}
+	if run, _, absent := withPaths.plan(e, 0, false); run || !absent {
+		t.Error("a cleaner whose data is not on disk must be absent")
+	}
+	held := cleaner{name: "h", hold: func(*env) string { return "still in use" }}
+	if run, reason, absent := held.plan(e, 0, true); run || absent || reason != "still in use" {
+		t.Error("held data must stay and still be listed")
+	}
+	notReady := cleaner{name: "r", ready: func(*env) string { return "tool not set up" }}
+	if run, reason, _ := notReady.plan(e, 0, true); run || reason != "tool not set up" {
+		t.Error("an unmet precondition must stop the cleaner")
+	}
+}
+
+func TestAsk(t *testing.T) {
+	e := &env{}
+	if got := e.ask("/fallback", "no-such-binary-xyz", "path"); got != "/fallback" {
+		t.Errorf("missing tool: got %q", got)
+	}
+	if got := e.ask("/fallback", "echo", "/opt/cache/"); got != "/opt/cache" {
+		t.Errorf("absolute answer should be used and cleaned: got %q", got)
+	}
+	if got := e.ask("/fallback", "echo", "not a path"); got != "/fallback" {
+		t.Errorf("a relative answer must be ignored: got %q", got)
+	}
+	if got := e.ask("/fallback", "printf", "/a\\n/b"); got != "/fallback" {
+		t.Errorf("a multi-line answer must be ignored: got %q", got)
+	}
+	if got := e.ask("/fallback", "false"); got != "/fallback" {
+		t.Errorf("a failing tool must give the fallback: got %q", got)
+	}
+	if len(e.memo) != 5 {
+		t.Errorf("each command should be remembered once, got %d", len(e.memo))
+	}
+}
+
+func TestStaleChildren(t *testing.T) {
+	dir := t.TempDir()
+	old, fresh, touched := filepath.Join(dir, "old"), filepath.Join(dir, "fresh"), filepath.Join(dir, "touched")
+	for _, d := range []string{old, fresh, touched} {
+		os.Mkdir(d, 0o755)
+	}
+	past := time.Now().Add(-40 * 24 * time.Hour)
+	os.Chtimes(old, past, past)
+	os.Chtimes(touched, past, past)
+	os.WriteFile(filepath.Join(touched, "info.plist"), nil, 0o644)
+	os.Chtimes(touched, past, past) // writing the marker bumped the folder again
+	got := staleChildren(dir, 30*24*time.Hour, "info.plist")
+	if len(got) != 1 || got[0] != old {
+		t.Errorf("staleChildren = %v, want only %s", got, old)
+	}
+}
+
+func TestDirSizeOnceCountsHardLinksOnce(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	file := filepath.Join(a, "blob")
+	os.WriteFile(file, make([]byte, 1<<20), 0o644)
+	if err := os.Link(file, filepath.Join(b, "blob")); err != nil {
+		t.Skip("hard links not supported here")
+	}
+	sizes := dirSizesOnce([]string{a, b}, &sync.Map{})
+	if total, one := sizes[a]+sizes[b], dirSize(a); total > one+one/2 {
+		t.Errorf("hard-linked file counted twice: total %d, single %d", total, one)
+	}
+}
+
+func TestDeepFolders(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{"Projects", "Library/Caches/tool", "Library/CloudStorage/Drive", "Library/Application Support/App"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	got := map[string]bool{}
+	for _, p := range deepFolders(home) {
+		got[tilde(home, p)] = true
+	}
+	for _, want := range []string{"~/Projects", "~/Library/Caches/tool", "~/Library/Application Support/App"} {
+		if !got[want] {
+			t.Errorf("missing %s in %v", want, got)
+		}
+	}
+	for _, never := range []string{"~/Library", "~/Library/Caches", "~/Library/CloudStorage", "~/Library/CloudStorage/Drive"} {
+		if got[never] {
+			t.Errorf("%s must not be measured as one folder", never)
+		}
 	}
 }
 
@@ -126,8 +212,13 @@ func TestLoadConfig(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 	os.WriteFile(path, []byte(`{"low_disk_gb": 80, "worktrees": {"enabled": true, "roots": ["~/src"]}}`), 0o644)
 	cfg, err := loadConfig(path)
-	if err != nil || cfg.LowDiskGB != 80 || !cfg.Worktrees.Enabled || cfg.GoBuildMaxGB != 10 {
+	if err != nil || cfg.LowDiskGB != 80 || !cfg.Worktrees.Enabled || cfg.LimitsGB["go-build"] != 10 {
 		t.Fatalf("overlay failed: %+v, %v", cfg, err)
+	}
+	os.WriteFile(path, []byte(`{"limits_gb": {"npm": 9}, "go_build_max_gb": 20}`), 0o644)
+	cfg, err = loadConfig(path)
+	if err != nil || cfg.LimitsGB["npm"] != 9 || cfg.LimitsGB["go-build"] != 20 || cfg.LimitsGB["cargo"] != 5 {
+		t.Fatalf("limits: new key, deprecated key and defaults must all apply: %+v, %v", cfg.LimitsGB, err)
 	}
 	if cfg.Worktrees.DeleteRemoteBranch {
 		t.Error("deleting remote branches must stay opt-in")
@@ -216,5 +307,22 @@ func TestWorktreeState(t *testing.T) {
 	}
 	if dirty, _ = worktreeState("?? notes.txt", disposable); !dirty {
 		t.Error("an untracked file must be dirty")
+	}
+}
+
+func TestNewestChange(t *testing.T) {
+	dir := t.TempDir()
+	deep := filepath.Join(dir, "index", "ab")
+	os.MkdirAll(deep, 0o755)
+	past := time.Now().Add(-200 * 24 * time.Hour)
+	for _, d := range []string{deep, filepath.Join(dir, "index"), dir} {
+		os.Chtimes(d, past, past)
+	}
+	if got := newestChange(dir, 2); time.Since(got) < 199*24*time.Hour {
+		t.Errorf("an untouched store should look old, got %v", got)
+	}
+	os.WriteFile(filepath.Join(deep, "pkg.json"), nil, 0o644) // a recent install touches a leaf folder
+	if got := newestChange(dir, 2); time.Since(got) > time.Hour {
+		t.Errorf("a recent write two levels down should count, got %v", got)
 	}
 }

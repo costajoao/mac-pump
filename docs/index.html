@@ -84,12 +84,12 @@
     <h2>Built for the machine you actually have</h2>
     <p class="sub">General-purpose cleaners either miss developer data or delete all of it and leave every build cold. mac-pump caps caches instead of wiping them.</p>
     <div class="grid">
-      <div class="card"><h3>Caches with a ceiling</h3><p>The Go build cache is cleared only past 10 GB. pnpm and uv lose only what no project references. npm, Poetry and Homebrew follow the same idea.</p></div>
+      <div class="card"><h3>Caches with a ceiling</h3><p>The Go build cache is cleared only past 10 GB. pnpm and uv lose only what no project references. npm, Yarn, Bun, pip and Cargo follow the same idea, and Xcode build data goes once a project has not been built for a month.</p></div>
+      <div class="card"><h3>Asks, never assumes</h3><p>Only the tools you have installed are considered, and each one is asked where its data lives. A deep scan ranks every folder in your home.</p></div>
       <div class="card"><h3>Merged worktrees</h3><p>Removes a git worktree only when it is clean, idle, unused and every local commit is inside a merged pull request.</p></div>
       <div class="card"><h3>Containers, carefully</h3><p>Untagged images and old build cache go every day. Unused images wait until the disk is low. Volumes are never touched.</p></div>
       <div class="card"><h3>Snapshot aware</h3><p>Time Machine local snapshots hold deleted data for up to a day. mac-pump tells you, and thins them when space is short.</p></div>
       <div class="card"><h3>Unattended</h3><p>One run a day through Homebrew services, a dry-run mode that changes nothing, and a plain log of what happened.</p></div>
-      <div class="card"><h3>Small on purpose</h3><p>A single static binary on the Go standard library. No dependencies, no telemetry, no background app in the menu bar.</p></div>
     </div>
   </section>
 

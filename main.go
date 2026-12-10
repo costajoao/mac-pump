@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -18,6 +20,7 @@ const usage = `mac-pump keeps a developer Mac from filling up.
 
 Usage:
   mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
+      --deep                   also rank every folder in your home (takes a few minutes)
   mac-pump clean [flags]       remove regenerable data
       --dry-run                print what would happen, change nothing
       --aggressive             also run the low-disk cleaners now
@@ -48,7 +51,10 @@ func main() {
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	case "scan":
-		cmdScan(newEnv(home, false, false))
+		fs := flag.NewFlagSet("scan", flag.ExitOnError)
+		deep := fs.Bool("deep", false, "also rank every folder in your home")
+		_ = fs.Parse(args)
+		cmdScan(newEnv(home, false, false), *deep)
 	case "clean":
 		fs := flag.NewFlagSet("clean", flag.ExitOnError)
 		dry := fs.Bool("dry-run", false, "print what would happen, change nothing")
@@ -82,7 +88,7 @@ func newEnv(home string, dry, aggressive bool) *env {
 	}
 }
 
-func cmdScan(e *env) {
+func cmdScan(e *env, deep bool) {
 	if isTTY {
 		fmt.Fprint(os.Stderr, dim("measuring…\r"))
 	}
@@ -100,31 +106,39 @@ func cmdScan(e *env) {
 		human(free), int(free*100/max(total, 1)))
 
 	fmt.Println(bold("Cleanup plan"))
+	var absent []string
 	for _, c := range all {
-		size, measured := int64(0), false
+		size, present := int64(0), false
 		for _, p := range c.measured(e) {
 			if sizes[p] >= 0 {
-				size, measured = size+sizes[p], true
+				size, present = size+sizes[p], true
 			}
 		}
+		run, reason, gone := c.plan(e, size, present)
+		if gone {
+			absent = append(absent, c.name)
+			continue
+		}
 		col := "-"
-		if measured {
+		if present {
 			col = human(size)
 		}
-		run, reason := c.plan(e, size)
 		mark, note := green("clean"), reason
 		if !run {
 			mark, note = dim("keep "), dim(reason)
 		}
-		fmt.Printf("  %-15s %9s  %s  %s\n", c.name, col, mark, note)
+		fmt.Printf("  %-17s %9s  %s  %s\n", c.name, col, mark, note)
 	}
 	wt := dim("keep   off (set worktrees.enabled and worktrees.roots)")
 	if e.cfg.Worktrees.Enabled {
 		wt = green("clean") + "  remove merged, clean, idle git worktrees"
 	}
-	fmt.Printf("  %-15s %9s  %s\n\n", "worktrees", "-", wt)
+	fmt.Printf("  %-17s %9s  %s\n", "worktrees", "-", wt)
+	if len(absent) > 0 {
+		fmt.Println(dim("  not on this Mac: " + strings.Join(absent, ", ")))
+	}
 
-	fmt.Println(bold("Largest known consumers"))
+	fmt.Println("\n" + bold("Largest known consumers"))
 	sort.Slice(watch, func(i, j int) bool { return sizes[watch[i]] > sizes[watch[j]] })
 	for i, p := range watch {
 		if i == 10 || sizes[p] < gb {
@@ -133,13 +147,33 @@ func cmdScan(e *env) {
 		fmt.Printf("  %9s  %s\n", human(sizes[p]), tilde(e.home, p))
 	}
 
+	if deep {
+		if isTTY {
+			fmt.Fprint(os.Stderr, dim("walking your home folder, this takes a few minutes…\r"))
+		}
+		folders := deepFolders(e.home)
+		all := dirSizesOnce(folders, &sync.Map{})
+		sort.Slice(folders, func(i, j int) bool { return all[folders[i]] > all[folders[j]] })
+		fmt.Println("\n" + bold("Largest folders in your home"))
+		for i, p := range folders {
+			if i == 20 || all[p] < gb {
+				break
+			}
+			fmt.Printf("  %9s  %s\n", human(all[p]), tilde(e.home, p))
+		}
+	}
+
 	if found := findings(e.home); len(found) > 0 {
 		fmt.Println("\n" + bold("Worth a look"))
 		for _, f := range found {
 			fmt.Printf("  %s %s\n", yellow("!"), f)
 		}
 	}
-	fmt.Println("\n" + dim("Nothing was changed. Run `mac-pump clean --dry-run` to preview, `mac-pump clean` to apply."))
+	hint := "Nothing was changed. Run `mac-pump clean --dry-run` to preview, `mac-pump clean` to apply."
+	if !deep {
+		hint += "\nSomething missing from the list? `mac-pump scan --deep` ranks every folder in your home."
+	}
+	fmt.Println("\n" + dim(hint))
 }
 
 // watchList is the set of directories that most often explain a full disk on
@@ -180,14 +214,16 @@ func cmdClean(e *env) {
 		if ctx.Err() != nil {
 			break
 		}
+		paths := c.measured(e)
 		var size int64
-		if c.limitGB != nil { // measuring is only needed to compare against a limit
-			for _, n := range dirSizes(c.measured(e)) {
+		if e.cfg.LimitsGB[c.name] > 0 { // measuring is only needed to compare against a limit
+			for _, n := range dirSizes(paths) {
 				size += max(n, 0)
 			}
 		}
-		if run, _ := c.plan(e, size); run {
+		if run, _, _ := c.plan(e, size, anyExists(paths)); run {
 			logf("%s: %s", c.name, c.about)
+			e.current = c
 			c.run(e)
 		}
 	}
