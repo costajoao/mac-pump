@@ -5,8 +5,10 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 var (
@@ -63,19 +65,22 @@ func spark(values []int64) string {
 	return b.String()
 }
 
-// progress animates a spinner and a bar on stderr while work runs. It draws
-// nothing unless stderr is a terminal, so logs and pipes stay clean.
+// progress animates a spinner, a bar, the elapsed time and the folder being
+// measured on stderr. Without a terminal it prints one plain line instead, so
+// logs and pipes stay clean but a long wait is never silent.
 type progress struct {
-	label string
-	total int
-	n     atomic.Int64
-	quit  chan struct{}
-	done  chan struct{}
+	label   string
+	total   int
+	n       atomic.Int64
+	current atomic.Value // string: the path most recently started
+	quit    chan struct{}
+	done    chan struct{}
 }
 
 func startProgress(label string, total int) *progress {
 	p := &progress{label: label, total: max(total, 1), quit: make(chan struct{}), done: make(chan struct{})}
 	if fi, err := os.Stderr.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		fmt.Fprintln(os.Stderr, label+"…")
 		close(p.done)
 		return p
 	}
@@ -84,10 +89,11 @@ func startProgress(label string, total int) *progress {
 		frames := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 		tick := time.NewTicker(80 * time.Millisecond)
 		defer tick.Stop()
+		start, color := time.Now(), os.Getenv("NO_COLOR") == ""
 		for i := 0; ; i++ {
-			n := int(p.n.Load())
-			fmt.Fprintf(os.Stderr, "\r\x1b[K%c %s  %s  %d/%d", frames[i%len(frames)], p.label,
-				bar(float64(n)/float64(p.total), 24), n, p.total)
+			current, _ := p.current.Load().(string)
+			fmt.Fprint(os.Stderr, "\r\x1b[K"+progressLine(frames[i%len(frames)], p.label, int(p.n.Load()), p.total,
+				time.Since(start), current, terminalWidth(), color))
 			select {
 			case <-p.quit:
 				fmt.Fprint(os.Stderr, "\r\x1b[K")
@@ -99,7 +105,46 @@ func startProgress(label string, total int) *progress {
 	return p
 }
 
-func (p *progress) step() { p.n.Add(1) }
+// progressLine renders one frame, cut to the terminal width so it never wraps.
+func progressLine(frame rune, label string, n, total int, elapsed time.Duration, current string, width int, color bool) string {
+	meter := bar(float64(n)/float64(total), 24)
+	head := fmt.Sprintf("%c %s  ", frame, label)
+	tail := fmt.Sprintf("  %3d%%  %d/%d  %ds", n*100/total, n, total, int(elapsed.Seconds()))
+	if room := width - utf8.RuneCountInString(head+meter+tail) - 3; current != "" && room >= 12 {
+		r := []rune(printable(current))
+		if len(r) > room {
+			r = append([]rune("…"), r[len(r)-room+1:]...)
+		}
+		tail += "  " + string(r)
+	}
+	if color {
+		meter = "\x1b[32m" + meter + "\x1b[0m"
+		tail = "\x1b[2m" + tail + "\x1b[0m"
+	}
+	return head + meter + tail
+}
+
+func terminalWidth() int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, os.Stderr.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws))); e != 0 || ws.Col == 0 {
+		return 80
+	}
+	return int(ws.Col)
+}
+
+// begin names the path now being measured; step counts one as settled.
+// Both are safe on a nil progress, for callers that want no feedback.
+func (p *progress) begin(path string) {
+	if p != nil {
+		p.current.Store(path)
+	}
+}
+
+func (p *progress) step() {
+	if p != nil {
+		p.n.Add(1)
+	}
+}
 
 func (p *progress) finish() {
 	close(p.quit)

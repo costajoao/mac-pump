@@ -79,11 +79,9 @@ func dirSizeOnce(path string, seen *sync.Map) int64 {
 // dirSizes measures many paths at once; missing paths report -1.
 func dirSizes(paths []string) map[string]int64 { return dirSizesOnce(paths, nil, nil) }
 
-// tick, when set, is called once per path as it is settled, for a progress bar.
-func dirSizesOnce(paths []string, seen *sync.Map, tick func()) map[string]int64 {
-	if tick == nil {
-		tick = func() {}
-	}
+// prog, when set, is told which path is being measured and when each is settled.
+func dirSizesOnce(paths []string, seen *sync.Map, prog *progress) map[string]int64 {
+	tick := prog.step
 	out := make(map[string]int64, len(paths))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -107,6 +105,7 @@ func dirSizesOnce(paths []string, seen *sync.Map, tick func()) map[string]int64 
 		go func(p string) {
 			defer wg.Done()
 			sem <- struct{}{}
+			prog.begin(p)
 			n := dirSizeOnce(p, seen)
 			<-sem
 			mu.Lock()
