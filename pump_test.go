@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -491,5 +492,122 @@ func TestProgressIsSilentWithoutTerminal(t *testing.T) {
 	p.finish()
 	if p.n.Load() != 1 {
 		t.Error("step must count")
+	}
+}
+
+// sandbox builds a throwaway home with caches in known states and an empty
+// PATH, so no real tool runs and nothing outside the sandbox can be touched.
+func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	files := map[string]string{
+		"npm":        ".npm/_cacache/content/blob",
+		"npmOther":   ".npm/_logs/keep.log",
+		"oldLog":     ".config/gcloud/logs/2020/old.log",
+		"newLog":     ".config/gcloud/logs/2026/new.log",
+		"oldBuild":   "Library/Developer/Xcode/DerivedData/Old-abc/info.plist",
+		"freshBuild": "Library/Developer/Xcode/DerivedData/Fresh-def/info.plist",
+		"document":   "Documents/thesis.txt",
+	}
+	for k, rel := range files {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files[k] = p
+	}
+	for _, k := range []string{"oldLog", "oldBuild"} {
+		os.Chtimes(files[k], old, old)
+		os.Chtimes(filepath.Dir(files[k]), old, old)
+	}
+	cfg := defaultConfig()
+	cfg.LimitsGB["npm"] = 0 // no limit: always clean
+	return &env{ctx: context.Background(), cfg: cfg, home: home, dry: dry}, files
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+func TestCleanDryRunDeletesNothing(t *testing.T) {
+	e, files := sandbox(t, true)
+	cmdClean(e)
+	for k, p := range files {
+		if !exists(p) {
+			t.Errorf("dry run deleted %s (%s)", k, p)
+		}
+	}
+}
+
+func TestCleanDeletesOnlyWhatIsStale(t *testing.T) {
+	e, files := sandbox(t, false)
+	cmdClean(e)
+	for _, k := range []string{"npm", "oldLog", "oldBuild"} {
+		if exists(files[k]) {
+			t.Errorf("%s should have been cleaned: %s", k, files[k])
+		}
+	}
+	for _, k := range []string{"npmOther", "newLog", "freshBuild", "document"} {
+		if !exists(files[k]) {
+			t.Errorf("%s must survive a clean: %s", k, files[k])
+		}
+	}
+}
+
+func TestCleanHonorsDisable(t *testing.T) {
+	e, files := sandbox(t, false)
+	e.cfg.Disable = []string{"npm", "gcloud-logs"}
+	cmdClean(e)
+	if !exists(files["npm"]) || !exists(files["oldLog"]) {
+		t.Error("a disabled cleaner must not delete anything")
+	}
+	if exists(files["oldBuild"]) {
+		t.Error("cleaners that are not disabled must still run")
+	}
+}
+
+func TestScanChangesNothingButHistory(t *testing.T) {
+	e, files := sandbox(t, false)
+	cmdScan(e, true)
+	for k, p := range files {
+		if !exists(p) {
+			t.Errorf("scan deleted %s (%s)", k, p)
+		}
+	}
+	if !exists(filepath.Join(e.home, ".config/mac-pump/history")) {
+		t.Error("scan should record a free-space sample")
+	}
+}
+
+func TestSystemRunNeedsRootUnlessDry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+	if err := systemRun(false); err == nil {
+		t.Error("a real system run must refuse to start without root")
+	}
+	if err := systemRun(true); err != nil {
+		t.Errorf("a dry system run needs no privileges: %v", err)
+	}
+}
+
+func TestReportRoundTrip(t *testing.T) {
+	in := systemReport{Version: "1", Root: true, Areas: []systemArea{{Path: "/a", Bytes: 5 * gb, Note: "n"}}}
+	data, err := json.Marshal(coarse(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out systemReport
+	if err := json.Unmarshal(data, &out); err != nil || len(out.Areas) != 1 || out.Areas[0].Bytes != 5*gb || !out.Root {
+		t.Errorf("report did not survive a round trip: %+v %v", out, err)
+	}
+}
+
+func TestSnapshotCount(t *testing.T) {
+	if snapshotCount(1) != "1 local Time Machine snapshot" || snapshotCount(3) != "3 local Time Machine snapshots" {
+		t.Error("wrong plural")
 	}
 }
