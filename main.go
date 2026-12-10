@@ -130,7 +130,7 @@ func cmdScan(e *env, deep bool) {
 	}
 	paths = append(paths, watch...)
 	p := startProgress("measuring caches", len(paths))
-	sizes := dirSizesOnce(paths, nil, p.step)
+	sizes := dirSizesOnce(paths, nil, p)
 	p.finish()
 
 	free, total := diskSpace()
@@ -199,7 +199,7 @@ func cmdScan(e *env, deep bool) {
 	if deep {
 		folders := deepFolders(e.home)
 		p := startProgress("walking your home folder", len(folders))
-		all := dirSizesOnce(folders, &sync.Map{}, p.step)
+		all := dirSizesOnce(folders, &sync.Map{}, p)
 		p.finish()
 		sort.Slice(folders, func(i, j int) bool { return all[folders[i]] > all[folders[j]] })
 		fmt.Println("\n" + bold("Largest folders in your home"))

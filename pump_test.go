@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestParseEtime(t *testing.T) {
@@ -624,4 +626,23 @@ func TestSystemCommandRunsWithoutEnvironment(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("helper failed with an empty environment: %v %s", err, out)
 	}
+}
+
+func TestProgressLine(t *testing.T) {
+	got := progressLine('*', "measuring", 5, 10, 12*time.Second, "/Users/someone/Library/Caches/a-very-long-folder-name", 80, false)
+	if !strings.HasPrefix(got, "* measuring  ████████████░░░░░░░░░░░░   50%  5/10  12s  …") {
+		t.Errorf("progressLine = %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n > 80 {
+		t.Errorf("line is %d columns, wider than the terminal", n)
+	}
+	if !strings.HasSuffix(got, "very-long-folder-name") {
+		t.Errorf("a long path keeps its end: %q", got)
+	}
+	if narrow := progressLine('*', "measuring", 5, 10, 0, "/x/y", 50, false); strings.Contains(narrow, "/x/y") {
+		t.Errorf("no room: the path must be dropped, got %q", narrow)
+	}
+	var nilProgress *progress
+	nilProgress.begin("x") // must not panic
+	nilProgress.step()
 }
