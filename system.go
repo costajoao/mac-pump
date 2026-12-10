@@ -232,7 +232,8 @@ func printAreas(r systemReport) {
 		if i == 15 || a.Bytes < gb/2 {
 			break
 		}
-		fmt.Printf("  %9s  %s\n             %s\n", human(a.Bytes), printable(a.Path), dim(printable(a.Note)))
+		row(a.Bytes, r.Areas[0].Bytes, printable(a.Path))
+		fmt.Printf("                           %s\n", dim(printable(a.Note)))
 	}
 }
 

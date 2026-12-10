@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -142,7 +143,7 @@ func TestDirSizeOnceCountsHardLinksOnce(t *testing.T) {
 	if err := os.Link(file, filepath.Join(b, "blob")); err != nil {
 		t.Skip("hard links not supported here")
 	}
-	sizes := dirSizesOnce([]string{a, b}, &sync.Map{})
+	sizes := dirSizesOnce([]string{a, b}, &sync.Map{}, nil)
 	if total, one := sizes[a]+sizes[b], dirSize(a); total > one+one/2 {
 		t.Errorf("hard-linked file counted twice: total %d, single %d", total, one)
 	}
@@ -445,5 +446,50 @@ garbage`
 	got := topMemory(ps)
 	if len(got) != 2 || got[0].name != "Google Chrome" || got[0].bytes != 1300000*1024 || got[1].name != "node" {
 		t.Errorf("topMemory = %+v", got)
+	}
+}
+
+func TestBarAndSpark(t *testing.T) {
+	if got := bar(0.5, 4); got != "██░░" {
+		t.Errorf("bar = %q", got)
+	}
+	if got := bar(0.001, 4); got != "█░░░" {
+		t.Errorf("a non-zero share must show: %q", got)
+	}
+	if got := bar(7, 3); got != "███" {
+		t.Errorf("bar must clamp: %q", got)
+	}
+	if got := spark([]int64{0, 50, 100}); got != "▁▄█" {
+		t.Errorf("spark = %q", got)
+	}
+	if got := spark([]int64{5, 5}); got != "▁▁" {
+		t.Errorf("flat spark = %q", got)
+	}
+}
+
+func TestHistoryKeepsOneSamplePerDay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "history")
+	day := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	recordFree(path, day, 10)
+	recordFree(path, day.Add(2*time.Hour), 20) // same day replaces
+	got := recordFree(path, day.Add(24*time.Hour), 30)
+	if len(got) != 2 || got[0] != 20 || got[1] != 30 {
+		t.Errorf("history = %v", got)
+	}
+	var lines []string
+	for i := 0; i < 120; i++ {
+		lines = addSample(lines, fmt.Sprintf("day%03d", i), int64(i))
+	}
+	if len(lines) != 90 || lines[89] != "day119 119" {
+		t.Errorf("history must keep the newest 90, got %d ending %q", len(lines), lines[len(lines)-1])
+	}
+}
+
+func TestProgressIsSilentWithoutTerminal(t *testing.T) {
+	p := startProgress("x", 3) // stderr is not a terminal under go test
+	p.step()
+	p.finish()
+	if p.n.Load() != 1 {
+		t.Error("step must count")
 	}
 }

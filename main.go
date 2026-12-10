@@ -118,21 +118,37 @@ func newEnv(home string, dry, aggressive bool) *env {
 }
 
 func cmdScan(e *env, deep bool) {
-	if isTTY {
-		fmt.Fprint(os.Stderr, dim("measuring…\r"))
-	}
 	all := cleaners()
 	watch := watchList(e)
 	var paths []string
 	for _, c := range all {
 		paths = append(paths, c.measured(e)...)
 	}
-	sizes := dirSizes(append(paths, watch...))
+	paths = append(paths, watch...)
+	p := startProgress("measuring caches", len(paths))
+	sizes := dirSizesOnce(paths, nil, p.step)
+	p.finish()
 
 	free, total := diskSpace()
 	fmt.Printf("%s %s\n\n", bold("mac-pump"), version)
-	fmt.Printf("%s  %s total · %s used · %s free (%d%%)\n\n", bold("Disk"), human(total), human(total-free),
-		human(free), int(free*100/max(total, 1)))
+	tint, lowBytes := green, int64(e.cfg.LowDiskGB)*gb
+	if free < lowBytes {
+		tint = red
+	} else if free < 2*lowBytes {
+		tint = yellow
+	}
+	used := float64(total-free) / float64(max(total, 1))
+	fmt.Printf("%s  %s  %d%% used\n      %s total · %s used · %s free\n", bold("Disk"), tint(bar(used, 30)),
+		int(used*100+0.5), human(total), human(total-free), human(free))
+	if hist := recordFree(filepath.Join(filepath.Dir(configPath(e.home)), "history"), time.Now(), free); len(hist) > 1 {
+		lowest := hist[0]
+		for _, v := range hist {
+			lowest = min(lowest, v)
+		}
+		fmt.Printf("%s  %s  %s\n", bold("Free"), spark(hist),
+			dim(fmt.Sprintf("last %d days · lowest %s · now %s", len(hist), human(lowest), human(free))))
+	}
+	fmt.Println()
 
 	fmt.Println(bold("Cleanup plan"))
 	var absent []string
@@ -173,22 +189,21 @@ func cmdScan(e *env, deep bool) {
 		if i == 10 || sizes[p] < gb {
 			break
 		}
-		fmt.Printf("  %9s  %s\n", human(sizes[p]), tilde(e.home, p))
+		row(sizes[p], sizes[watch[0]], tilde(e.home, p))
 	}
 
 	if deep {
-		if isTTY {
-			fmt.Fprint(os.Stderr, dim("walking your home folder, this takes a couple of minutes…\r"))
-		}
 		folders := deepFolders(e.home)
-		all := dirSizesOnce(folders, &sync.Map{})
+		p := startProgress("walking your home folder", len(folders))
+		all := dirSizesOnce(folders, &sync.Map{}, p.step)
+		p.finish()
 		sort.Slice(folders, func(i, j int) bool { return all[folders[i]] > all[folders[j]] })
 		fmt.Println("\n" + bold("Largest folders in your home"))
 		for i, p := range folders {
 			if i == 20 || all[p] < gb {
 				break
 			}
-			fmt.Printf("  %9s  %s\n", human(all[p]), tilde(e.home, p))
+			row(all[p], all[folders[0]], tilde(e.home, p))
 		}
 	}
 
@@ -202,7 +217,7 @@ func cmdScan(e *env, deep bool) {
 	if apps := topMemory(output("ps", "-axo", "rss=,comm=")); len(apps) > 0 {
 		fmt.Printf("\n%s %s\n", bold("Memory"), dim("(report only; quit or restart an app to get it back)"))
 		for _, a := range apps {
-			fmt.Printf("  %9s  %s\n", human(a.bytes), printable(a.name))
+			row(a.bytes, apps[0].bytes, printable(a.name))
 		}
 	}
 
@@ -322,10 +337,9 @@ func cmdSystem(args []string) {
 	var err error
 	switch sub {
 	case "scan":
-		if isTTY {
-			fmt.Fprint(os.Stderr, dim("measuring system areas…\r"))
-		}
+		p := startProgress("measuring system areas", 1)
 		r := systemScan()
+		p.finish()
 		fmt.Println(bold("System areas"))
 		printAreas(r)
 		if !r.Root {

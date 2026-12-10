@@ -64,6 +64,11 @@ mac-pump clean              # do it
   <img src="docs/assets/clean.svg" alt="mac-pump clean --dry-run output" width="520">
 </p>
 
+`scan` shows a progress bar while it measures, a meter for the disk, and bars
+for every ranking. It also keeps one free-space sample a day in
+`~/.config/mac-pump/history` (90 days at most) and draws them as a timeline, so
+you can see whether the disk is filling up or holding steady.
+
 Run it unattended with Homebrew services. The service wakes once an hour, checks
 free space, and exits unless a run is due: once a day, or every 6 hours while
 the disk is below `low_disk_gb`. Nothing stays in memory between checks.

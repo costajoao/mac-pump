@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const gb = int64(1000 * 1000 * 1000)
@@ -75,9 +77,13 @@ func dirSizeOnce(path string, seen *sync.Map) int64 {
 }
 
 // dirSizes measures many paths at once; missing paths report -1.
-func dirSizes(paths []string) map[string]int64 { return dirSizesOnce(paths, nil) }
+func dirSizes(paths []string) map[string]int64 { return dirSizesOnce(paths, nil, nil) }
 
-func dirSizesOnce(paths []string, seen *sync.Map) map[string]int64 {
+// tick, when set, is called once per path as it is settled, for a progress bar.
+func dirSizesOnce(paths []string, seen *sync.Map, tick func()) map[string]int64 {
+	if tick == nil {
+		tick = func() {}
+	}
 	out := make(map[string]int64, len(paths))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -90,9 +96,11 @@ func dirSizesOnce(paths []string, seen *sync.Map) map[string]int64 {
 		}
 		mu.Unlock()
 		if dup {
+			tick()
 			continue
 		}
 		if _, err := os.Lstat(p); err != nil {
+			tick()
 			continue
 		}
 		wg.Add(1)
@@ -104,6 +112,7 @@ func dirSizesOnce(paths []string, seen *sync.Map) map[string]int64 {
 			mu.Lock()
 			out[p] = n
 			mu.Unlock()
+			tick()
 		}(p)
 	}
 	wg.Wait()
@@ -215,6 +224,44 @@ func topMemory(ps string) []appMemory {
 	sort.Slice(out, func(i, j int) bool { return out[i].bytes > out[j].bytes })
 	if len(out) > 5 {
 		out = out[:5]
+	}
+	return out
+}
+
+// addSample keeps one free-space sample per day, newest last, 90 days at most.
+// Lines are "YYYY-MM-DD <free bytes>".
+func addSample(lines []string, day string, free int64) []string {
+	if n := len(lines); n > 0 && strings.HasPrefix(lines[n-1], day+" ") {
+		lines = lines[:n-1]
+	}
+	lines = append(lines, fmt.Sprintf("%s %d", day, free))
+	return lines[max(0, len(lines)-90):]
+}
+
+// recordFree appends today's free space to the history file and returns every
+// sample, oldest first. Failing to write only costs the timeline.
+func recordFree(path string, now time.Time, free int64) []int64 {
+	data, _ := os.ReadFile(path)
+	lines := addSample(nonEmptyLines(string(data)), now.Format("2006-01-02"), free)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	var out []int64
+	for _, l := range lines {
+		if _, v, ok := strings.Cut(l, " "); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+func nonEmptyLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
 	}
 	return out
 }
