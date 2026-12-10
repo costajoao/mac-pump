@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"syscall"
 	"time"
 )
@@ -36,12 +38,12 @@ func systemRun(dry bool) error {
 	report := func(path string, err error) {
 		switch {
 		case dry:
-			logf("  would delete: %s", path)
+			logf("  would delete: %s", printable(path))
 		case err != nil:
 			// SIP-protected leftovers fail here even for root; that is expected.
-			logf("  kept (protected): %s", path)
+			logf("  kept (protected): %s", printable(path))
 		default:
-			logf("  delete: %s", path)
+			logf("  delete: %s", printable(path))
 		}
 	}
 
@@ -73,7 +75,166 @@ func systemRun(dry bool) error {
 		}
 		report(f, err)
 	}
+
+	logf("core dumps older than 7 days")
+	if rootOnly("/cores", "/cores") {
+		for _, f := range olderThan("/cores", 7*24*time.Hour) {
+			var err error
+			if !dry {
+				rel, _ := filepath.Rel("/cores", f)
+				err = removeInside("/cores", rel, false)
+			}
+			report(f, err)
+		}
+	}
+
+	if !dry {
+		logf("measuring system areas")
+		if err := writeReport(systemScan()); err != nil {
+			logf("  report not written: %v", err)
+		}
+	}
 	return nil
+}
+
+// The report is how the root helper shows an unprivileged `mac-pump scan` what
+// only root can measure. It is a file the helper writes and the user reads:
+// information flows one way, and nothing the user controls flows back.
+const (
+	reportDir  = "/Library/Application Support/mac-pump"
+	reportPath = reportDir + "/system-report.json"
+)
+
+type systemReport struct {
+	Generated time.Time    `json:"generated"`
+	Version   string       `json:"version"`
+	Root      bool         `json:"root"` // false means sizes are partial
+	Areas     []systemArea `json:"areas"`
+}
+
+type systemArea struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+	Note  string `json:"note"`
+}
+
+// systemAreas are the places outside any home folder where disk space hides.
+// Most are unreadable without root. The note says what the space is and what,
+// if anything, can be done about it; mac-pump only reports these.
+var systemAreas = []systemArea{
+	{Path: installerData, Note: "installer left by a macOS update; the helper removes it after 14 days"},
+	{Path: "/private/var/vm", Note: "swap and sleep image; a restart shrinks swap"},
+	{Path: "/private/var/folders", Note: "temp and cache folders of every user; cleared on restart when stale"},
+	{Path: "/private/var/db/diagnostics", Note: "unified log; macOS rotates it"},
+	{Path: "/private/var/db/uuidtext", Note: "unified log symbols; macOS rotates it"},
+	{Path: "/private/var/log", Note: "system logs; the helper removes rotated ones after 30 days"},
+	{Path: "/private/var/root", Note: "home folder of the root user"},
+	{Path: "/private/var/tmp", Note: "temporary files that survive a restart"},
+	{Path: "/private/tmp", Note: "temporary files; cleared on restart"},
+	{Path: "/cores", Note: "core dumps; the helper removes them after 7 days"},
+	{Path: "/Library/Logs", Note: "system-wide app logs and crash reports"},
+	{Path: "/Library/Updates", Note: "downloaded software updates"},
+	{Path: "/Library/Developer", Note: "command line tools and simulator runtimes; remove runtimes in Xcode settings"},
+	{Path: "/System/Volumes/Data/.Spotlight-V100", Note: "Spotlight index; rebuild with `sudo mdutil -E /` if it is far larger than usual"},
+	{Path: "/System/Volumes/Data/.DocumentRevisions-V100", Note: "saved versions of documents"},
+	{Path: "/System/Volumes/Data/System/Library/AssetsV2", Note: "assets macOS downloads on demand: on-device models, voices, fonts"},
+	{Path: "/Users/Shared", Note: "files shared between users"},
+	{Path: "/Users/Deleted Users", Note: "homes kept from deleted accounts; delete in Finder once checked"},
+}
+
+// Folders whose children are reported one by one, because a single total says nothing.
+var systemContainers = map[string]string{
+	"/Library/Application Support": "system-wide app data",
+	"/Library/Caches":              "system-wide app cache; the app rebuilds it",
+}
+
+func systemScan() systemReport {
+	areas := append([]systemArea{}, systemAreas...)
+	for dir, note := range systemContainers {
+		entries, _ := os.ReadDir(dir)
+		for _, d := range entries {
+			if d.IsDir() {
+				areas = append(areas, systemArea{Path: filepath.Join(dir, d.Name()), Note: note})
+			}
+		}
+	}
+	paths := make([]string, len(areas))
+	for i, a := range areas {
+		paths[i] = a.Path
+	}
+	sizes := dirSizes(paths)
+	kept := areas[:0]
+	for _, a := range areas {
+		if a.Bytes = sizes[a.Path]; a.Bytes > 0 {
+			kept = append(kept, a)
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].Bytes > kept[j].Bytes })
+	return systemReport{Generated: time.Now().UTC(), Version: version, Root: os.Geteuid() == 0, Areas: kept}
+}
+
+// writeReport stores the report where every user can read it. It refuses to
+// write unless the parent is root-only, so the helper never follows a path an
+// unprivileged user prepared.
+func writeReport(r systemReport) error {
+	if !rootOnly("/Library", filepath.Dir(reportDir)) {
+		return fmt.Errorf("%s is writable by non-root users", filepath.Dir(reportDir))
+	}
+	if err := os.Mkdir(reportDir, 0o755); err != nil && !os.IsExist(err) {
+		return err
+	}
+	if !rootOnly("/Library", reportDir) {
+		return fmt.Errorf("%s is not a root-only folder", reportDir)
+	}
+	data, err := json.MarshalIndent(coarse(r), "", "  ")
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(reportDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.WriteFile("system-report.json.new", append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return root.Rename("system-report.json.new", "system-report.json")
+}
+
+// coarse is what goes in the world-readable file: only areas large enough to
+// be shown, with sizes rounded to 100 MB. Exact byte counts of folders only
+// root can read would let any local user watch them change.
+func coarse(r systemReport) systemReport {
+	const step = gb / 10
+	out := r
+	out.Areas = nil
+	for _, a := range r.Areas {
+		if a.Bytes >= gb/2 {
+			a.Bytes = (a.Bytes + step/2) / step * step
+			out.Areas = append(out.Areas, a)
+		}
+	}
+	return out
+}
+
+func readReport() (systemReport, bool) {
+	var r systemReport
+	data, err := os.ReadFile(reportPath)
+	if err != nil || json.Unmarshal(data, &r) != nil {
+		return r, false
+	}
+	return r, true
+}
+
+// printAreas lists the areas worth a line: the largest, down to 500 MB.
+func printAreas(r systemReport) {
+	for i, a := range r.Areas {
+		if i == 15 || a.Bytes < gb/2 {
+			break
+		}
+		row(a.Bytes, r.Areas[0].Bytes, printable(a.Path))
+		fmt.Printf("                           %s\n", dim(printable(a.Note)))
+	}
 }
 
 // removeInside deletes name relative to an open handle on base. The kernel

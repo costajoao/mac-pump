@@ -32,7 +32,10 @@ mac-pump is built for that machine:
 - **Knows why free space does not come back.** Time Machine local snapshots hold
   deleted data for up to 24 hours; mac-pump tells you, and thins them when the
   disk is actually low.
-- **Runs unattended.** One daily run, a dry-run mode, and a log.
+- **Adapts to the machine.** Only the tools you have installed are considered,
+  each one is asked where its data lives, and `scan --deep` ranks every folder
+  in your home so nothing large stays invisible.
+- **Runs unattended.** One run a day, sooner when the disk runs low, a dry-run mode, and a log.
 - **Small on purpose.** One static binary, standard library only, no telemetry,
   no network access of its own.
 
@@ -52,6 +55,7 @@ go install github.com/costajoao/mac-pump@latest
 
 ```sh
 mac-pump                    # read-only report: where the disk went, what a cleanup would do
+mac-pump scan --deep        # also rank every folder in your home (a couple of minutes)
 mac-pump clean --dry-run    # preview a cleanup, change nothing
 mac-pump clean              # do it
 ```
@@ -60,7 +64,14 @@ mac-pump clean              # do it
   <img src="docs/assets/clean.svg" alt="mac-pump clean --dry-run output" width="520">
 </p>
 
-Run it every day at 12:30 with Homebrew services:
+`scan` shows a progress bar while it measures, a meter for the disk, and bars
+for every ranking. It also keeps one free-space sample a day in
+`~/.config/mac-pump/history` (90 days at most) and draws them as a timeline, so
+you can see whether the disk is filling up or holding steady.
+
+Run it unattended with Homebrew services. The service wakes once an hour, checks
+free space, and exits unless a run is due: once a day, or every 6 hours while
+the disk is below `low_disk_gb`. Nothing stays in memory between checks.
 
 ```sh
 brew services start mac-pump
@@ -77,17 +88,32 @@ Everything here can be rebuilt or downloaded again.
 | --- | --- | --- |
 | `go-build` | Go build cache | At 10 GB or more |
 | `pnpm` | pnpm store | Always: only unreferenced packages |
+| `pnpm-old-stores` | Stores left by older pnpm versions, which pnpm never prunes | Unused for 90 days |
 | `uv` | uv cache | Always: only unused entries |
 | `npm` | npm cache | At 5 GB or more |
+| `yarn` | Yarn cache | At 5 GB or more |
+| `bun` | Bun install cache | At 5 GB or more |
+| `pip` | pip cache | At 2 GB or more |
 | `poetry` | Poetry downloads (virtualenvs are kept) | At 2 GB or more |
+| `cargo` | Cargo registry and git checkouts | At 5 GB or more |
+| `cocoapods` | CocoaPods cache | At 2 GB or more |
 | `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
+| `xcode-derived` | Xcode DerivedData | Projects not built for 30 days |
+| `xcode-devices` | Xcode device support files | Versions unused for 90 days |
+| `xcode-simulators` | Simulators whose runtime is gone | Always |
 | `docker` | Untagged images, build cache older than 7 days | Always, if Docker is running |
 | `browser-clones` | App clones Chromium browsers leave after an unclean exit | Always: never one a running browser needs |
 | `gcloud-logs` | gcloud CLI logs, which are never rotated | Always: older than 30 days |
 | `docker-unused` | Images unused for 14 days | Low disk only |
 | `go-modcache` | Go module cache | Low disk only |
+| `gradle` | Gradle caches | Low disk only |
 | `snapshots` | Time Machine local snapshots | Low disk only |
 | `worktrees` | Merged git worktrees | Opt-in, see below |
+
+A cleaner only shows up when its tool is installed and its data exists. mac-pump
+asks each tool where it keeps its data (`pnpm store path`, `uv cache dir`,
+`npm config get cache`, `brew --cache`, `go env GOCACHE` and so on) instead of
+assuming the default location, so a relocated cache is still found.
 
 "Low disk" means less than 40 GB free, or `mac-pump clean --aggressive`.
 
@@ -118,9 +144,7 @@ mac-pump config         # shows the effective configuration
 ```json
 {
   "low_disk_gb": 40,
-  "go_build_max_gb": 10,
-  "npm_cache_max_gb": 5,
-  "poetry_cache_max_gb": 2,
+  "limits_gb": { "go-build": 10, "npm": 5, "cargo": 5 },
   "disable": ["homebrew"],
   "watch": ["~/Library/Application Support/SomeVM"],
   "worktrees": {
@@ -132,7 +156,8 @@ mac-pump config         # shows the effective configuration
 }
 ```
 
-`disable` takes cleaner names from the table above. `watch` adds directories to
+`limits_gb` sets the size at which a cache is cleared, per cleaner; entries you
+leave out keep their default. `disable` takes cleaner names from the table above. `watch` adds directories to
 the size report. An unknown key is an error, so a typo cannot silently turn a
 safety setting off.
 
@@ -157,20 +182,30 @@ This cleaner needs `git` and an authenticated [`gh`](https://cli.github.com).
 
 ## System helper (optional, root)
 
-A few leftovers belong to root: the installer macOS leaves behind after an
-update (tens of gigabytes) and rotated system logs. The helper is a
-LaunchDaemon that removes those once a day.
+Part of a full disk is outside your home folder, where only root can look: the
+installer macOS leaves behind after an update (tens of gigabytes), swap, other
+users' temp folders, the Spotlight index, system-wide app data.
 
 ```sh
-mac-pump system run --dry-run     # preview, no privileges needed
-sudo mac-pump system install      # add the daily helper
+sudo mac-pump system scan         # measure system areas once and save the result
+mac-pump system run --dry-run     # preview the root cleanup, no privileges needed
+sudo mac-pump system install      # daily helper: cleanup plus a fresh report
 sudo mac-pump system uninstall    # remove it
 ```
 
+The helper is a LaunchDaemon that does two things once a day:
+
+- **Cleans three things:** macOS installer data older than 14 days, rotated
+  system logs older than 30 days, and core dumps older than 7 days.
+- **Measures the system areas** and saves a report, so a plain `mac-pump scan`
+  shows them with a note on what each one is. Everything else in that list is
+  reported, never deleted.
+
 It is designed to hold as little privilege as a root job can:
 
-- It runs a fixed list of two tasks. It takes no arguments, reads no config
-  file, and opens no socket, so nothing an unprivileged process controls reaches it.
+- It runs a fixed task list. It takes no arguments, reads no config file, and
+  opens no socket. The report is a file it writes and you read: nothing an
+  unprivileged process controls flows back to it.
 - The binary is copied to `/Library/PrivilegedHelperTools`, owned by root.
   Homebrew's prefix is writable by your user, and a root job must not run a file
   you (or malware running as you) can replace. After an upgrade, run
@@ -180,6 +215,9 @@ It is designed to hold as little privilege as a root job can:
   symlink cannot redirect it somewhere else.
 - Installer data is only removed when every file in it is older than 14 days, so
   an update that is being staged is never touched.
+
+macOS protects some folders even from root. If an area you expect is missing,
+that is the likely reason.
 
 ## Why did my free space not go up?
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +14,13 @@ import (
 // env is what every cleaner gets: the config, whether this is a dry run, and
 // whether the disk is low enough to justify the aggressive tier.
 type env struct {
-	ctx  context.Context
-	cfg  Config
-	home string
-	dry  bool
-	low  bool
+	ctx     context.Context
+	cfg     Config
+	home    string
+	dry     bool
+	low     bool
+	memo    map[string]string // answers from ask, one per command
+	current cleaner           // the cleaner being run, for removePaths
 }
 
 // cleaner removes one kind of regenerable data. Everything here can be rebuilt
@@ -28,8 +31,9 @@ type cleaner struct {
 	action  string                // what cleaning does
 	need    string                // binary that must be installed, if any
 	lowOnly bool                  // runs only when the disk is low
-	paths   func(e *env) []string // what `scan` measures
-	limitGB func(c Config) int    // only clean at or above this size; 0 = always
+	ready   func(e *env) string   // extra precondition; returns why not, or ""
+	hold    func(e *env) string   // data is there but should stay; returns why, or ""
+	paths   func(e *env) []string // where the data is, asked from the tool when possible
 	run     func(e *env)
 }
 
@@ -38,49 +42,137 @@ func cleaners() []cleaner {
 		{
 			name: "go-build", about: "Go build cache", action: "go clean -cache", need: "go",
 			paths: func(e *env) []string {
-				return []string{goEnv("GOCACHE", filepath.Join(e.home, "Library/Caches/go-build"))}
+				return []string{e.ask(filepath.Join(e.home, "Library/Caches/go-build"), "go", "env", "GOCACHE")}
 			},
-			limitGB: func(c Config) int { return c.GoBuildMaxGB },
-			run:     func(e *env) { e.exec("go", "clean", "-cache") },
+			run: func(e *env) { e.exec("go", "clean", "-cache") },
 		},
 		{
 			name: "pnpm", about: "pnpm store", action: "prune packages no project references", need: "pnpm",
-			paths: func(e *env) []string { return []string{filepath.Join(e.home, "Library/pnpm/store")} },
-			run:   func(e *env) { e.exec("pnpm", "store", "prune") },
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, "Library/pnpm/store"), "pnpm", "store", "path")}
+			},
+			run: func(e *env) { e.exec("pnpm", "store", "prune") },
+		},
+		{
+			// pnpm keeps one store per store format and only ever prunes the
+			// current one, so stores from older pnpm versions pile up untouched.
+			name: "pnpm-old-stores", about: "pnpm stores from older pnpm versions", action: "delete stores unused for 90 days", need: "pnpm",
+			paths: oldPnpmStores,
+			hold: func(e *env) string {
+				if len(stalePnpmStores(e)) == 0 {
+					return "still used in the last 90 days"
+				}
+				return ""
+			},
+			run: func(e *env) {
+				for _, store := range stalePnpmStores(e) {
+					e.remove(store)
+				}
+			},
 		},
 		{
 			name: "uv", about: "uv cache", action: "prune unused entries", need: "uv",
-			paths: func(e *env) []string { return []string{filepath.Join(e.home, ".cache/uv")} },
-			run:   func(e *env) { e.exec("uv", "cache", "prune") },
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, ".cache/uv"), "uv", "cache", "dir")}
+			},
+			run: func(e *env) { e.exec("uv", "cache", "prune") },
 		},
 		{
 			name: "npm", about: "npm cache", action: "delete the cache",
-			paths:   func(e *env) []string { return []string{filepath.Join(e.home, ".npm/_cacache")} },
-			limitGB: func(c Config) int { return c.NpmCacheMaxGB },
-			run:     func(e *env) { e.remove(filepath.Join(e.home, ".npm/_cacache")) },
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.ask(filepath.Join(e.home, ".npm"), "npm", "config", "get", "cache"), "_cacache")}
+			},
+			run: func(e *env) {
+				if have("npm") {
+					e.exec("npm", "cache", "clean", "--force")
+					return
+				}
+				removePaths(e)
+			},
+		},
+		{
+			name: "yarn", about: "Yarn cache", action: "yarn cache clean", need: "yarn",
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, "Library/Caches/Yarn"), "yarn", "cache", "dir")}
+			},
+			run: func(e *env) { e.exec("yarn", "cache", "clean") },
+		},
+		{
+			name: "bun", about: "Bun install cache", action: "bun pm cache rm", need: "bun",
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, ".bun/install/cache"), "bun", "pm", "cache")}
+			},
+			run: func(e *env) { e.exec("bun", "pm", "cache", "rm") },
+		},
+		{
+			name: "pip", about: "pip cache", action: "pip cache purge", need: "pip3",
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, "Library/Caches/pip"), "pip3", "cache", "dir")}
+			},
+			run: func(e *env) { e.exec("pip3", "cache", "purge") },
 		},
 		{
 			name: "poetry", about: "Poetry cache", action: "delete downloads, keep virtualenvs",
 			paths: func(e *env) []string {
-				base := filepath.Join(e.home, "Library/Caches/pypoetry")
+				base := e.ask(filepath.Join(e.home, "Library/Caches/pypoetry"), "poetry", "config", "cache-dir")
 				return []string{filepath.Join(base, "cache"), filepath.Join(base, "artifacts")}
 			},
-			limitGB: func(c Config) int { return c.PoetryCacheMaxGB },
-			run: func(e *env) {
-				base := filepath.Join(e.home, "Library/Caches/pypoetry")
-				e.remove(filepath.Join(base, "cache"))
-				e.remove(filepath.Join(base, "artifacts"))
+			run: removePaths,
+		},
+		{
+			name: "cargo", about: "Cargo registry and git checkouts", action: "delete downloaded crates", need: "cargo",
+			paths: func(e *env) []string {
+				base := envOr("CARGO_HOME", filepath.Join(e.home, ".cargo"))
+				return []string{filepath.Join(base, "registry/cache"), filepath.Join(base, "registry/src"), filepath.Join(base, "git/checkouts")}
 			},
+			run: removePaths,
+		},
+		{
+			name: "cocoapods", about: "CocoaPods cache", action: "pod cache clean --all", need: "pod",
+			paths: func(e *env) []string { return []string{filepath.Join(e.home, "Library/Caches/CocoaPods")} },
+			run:   func(e *env) { e.exec("pod", "cache", "clean", "--all") },
 		},
 		{
 			name: "homebrew", about: "Homebrew downloads", action: "brew cleanup, older than 7 days", need: "brew",
-			paths: func(e *env) []string { return []string{filepath.Join(e.home, "Library/Caches/Homebrew")} },
-			run:   func(e *env) { e.exec("brew", "cleanup", "-s", "--prune=7") },
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, "Library/Caches/Homebrew"), "brew", "--cache")}
+			},
+			run: func(e *env) { e.exec("brew", "cleanup", "-s", "--prune=7") },
+		},
+		{
+			name: "xcode-derived", about: "Xcode DerivedData", action: "delete projects not built for 30 days",
+			paths: func(e *env) []string { return []string{derivedData(e)} },
+			run: func(e *env) {
+				for _, d := range staleChildren(derivedData(e), 30*24*time.Hour, "info.plist") {
+					e.remove(d)
+				}
+			},
+		},
+		{
+			name: "xcode-devices", about: "Xcode device support files", action: "delete versions unused for 90 days",
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.home, "Library/Developer/Xcode/iOS DeviceSupport")}
+			},
+			run: func(e *env) {
+				for _, d := range staleChildren(e.current.paths(e)[0], 90*24*time.Hour, "") {
+					e.remove(d)
+				}
+			},
+		},
+		{
+			name: "xcode-simulators", about: "Simulators for runtimes that are gone", action: "simctl delete unavailable", need: "xcrun",
+			ready: func(e *env) string {
+				if !strings.Contains(e.ask("", "xcode-select", "-p"), ".app/") {
+					return "Xcode not installed"
+				}
+				return ""
+			},
+			run: func(e *env) { e.exec("xcrun", "simctl", "delete", "unavailable") },
 		},
 		{
 			name: "docker", about: "Docker untagged images and build cache", action: "prune, never volumes", need: "docker",
 			run: func(e *env) {
-				if !dockerUp(e.ctx) {
+				if !dockerUp(e.context()) {
 					logf("  docker is not running, skipped")
 					return
 				}
@@ -107,15 +199,24 @@ func cleaners() []cleaner {
 		{
 			name: "docker-unused", about: "Docker images unused for 14 days", action: "prune", need: "docker", lowOnly: true,
 			run: func(e *env) {
-				if dockerUp(e.ctx) {
+				if dockerUp(e.context()) {
 					e.exec("docker", "image", "prune", "-a", "-f", "--filter", "until=336h")
 				}
 			},
 		},
 		{
 			name: "go-modcache", about: "Go module cache", action: "go clean -modcache", need: "go", lowOnly: true,
-			paths: func(e *env) []string { return []string{goEnv("GOMODCACHE", filepath.Join(e.home, "go/pkg/mod"))} },
-			run:   func(e *env) { e.exec("go", "clean", "-modcache") },
+			paths: func(e *env) []string {
+				return []string{e.ask(filepath.Join(e.home, "go/pkg/mod"), "go", "env", "GOMODCACHE")}
+			},
+			run: func(e *env) { e.exec("go", "clean", "-modcache") },
+		},
+		{
+			name: "gradle", about: "Gradle caches", action: "delete the caches", lowOnly: true,
+			paths: func(e *env) []string {
+				return []string{filepath.Join(envOr("GRADLE_USER_HOME", filepath.Join(e.home, ".gradle")), "caches")}
+			},
+			run: removePaths,
 		},
 		{
 			name: "snapshots", about: "Time Machine local snapshots", action: "ask macOS to thin them", lowOnly: true,
@@ -126,22 +227,34 @@ func cleaners() []cleaner {
 	}
 }
 
-// plan says whether a cleaner would run and why not when it would not.
-func (c cleaner) plan(e *env, size int64) (run bool, reason string) {
+// plan says whether a cleaner would run, and why not when it would not.
+// absent means the tool or its data is not on this machine at all.
+func (c cleaner) plan(e *env, size int64, present bool) (run bool, reason string, absent bool) {
 	switch {
 	case e.cfg.disabled(c.name):
-		return false, "disabled in config"
+		return false, "disabled in config", false
 	case c.need != "" && !have(c.need):
-		return false, c.need + " not installed"
-	case c.lowOnly && !e.low:
-		return false, "only when free space is under " + strconv.Itoa(e.cfg.LowDiskGB) + " GB"
+		return false, c.need + " not installed", true
+	case c.paths != nil && !present:
+		return false, "nothing there", true
 	}
-	if c.limitGB != nil {
-		if limit := c.limitGB(e.cfg); limit > 0 && size < int64(limit)*gb {
-			return false, "under the " + strconv.Itoa(limit) + " GB limit"
+	if c.ready != nil {
+		if why := c.ready(e); why != "" {
+			return false, why, true
 		}
 	}
-	return true, c.action
+	if c.lowOnly && !e.low {
+		return false, "only when free space is under " + strconv.Itoa(e.cfg.LowDiskGB) + " GB", false
+	}
+	if limit := e.cfg.LimitsGB[c.name]; limit > 0 && size < int64(limit)*gb {
+		return false, "under the " + strconv.Itoa(limit) + " GB limit", false
+	}
+	if c.hold != nil {
+		if why := c.hold(e); why != "" {
+			return false, why, false
+		}
+	}
+	return true, c.action, false
 }
 
 func (c cleaner) measured(e *env) []string {
@@ -151,21 +264,131 @@ func (c cleaner) measured(e *env) []string {
 	return c.paths(e)
 }
 
-func have(bin string) bool { _, err := exec.LookPath(bin); return err == nil }
-
-func goEnv(key, fallback string) string {
-	if have("go") {
-		if v := output("go", "env", key); v != "" {
-			return v
+func anyExists(paths []string) bool {
+	for _, p := range paths {
+		if _, err := os.Lstat(p); err == nil {
+			return true
 		}
 	}
+	return false
+}
+
+func have(bin string) bool { _, err := exec.LookPath(bin); return err == nil }
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); filepath.IsAbs(v) {
+		return v
+	}
 	return fallback
+}
+
+// ask runs a tool to learn where it keeps its data, so a relocated cache is
+// still found. The answer must be one absolute path; anything else, a missing
+// tool, or a slow one gives the fallback. Each command runs once per process.
+func (e *env) ask(fallback, name string, args ...string) string {
+	key := name + " " + strings.Join(args, " ")
+	if v, ok := e.memo[key]; ok {
+		return v
+	}
+	answer := fallback
+	if have(name) {
+		ctx, cancel := context.WithTimeout(e.context(), 15*time.Second)
+		out, err := e.command(ctx, name, args...).Output()
+		cancel()
+		if v := strings.TrimSpace(string(out)); err == nil && filepath.IsAbs(v) && !strings.Contains(v, "\n") {
+			answer = filepath.Clean(v)
+		}
+	}
+	if e.memo == nil {
+		e.memo = map[string]string{}
+	}
+	e.memo[key] = answer
+	return answer
+}
+
+// command builds every tool invocation. Package managers load config from the
+// working directory, and some of it is executable (a .yarnrc.yml yarnPath, a
+// .pnpmfile.cjs), so running mac-pump inside a cloned repository must not let
+// that repository decide what runs or which path gets cleaned. The home
+// directory is used instead: its config is the user's own.
+func (e *env) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = e.home
+	if cmd.Dir == "" {
+		cmd.Dir = "/"
+	}
+	return cmd
+}
+
+func (e *env) context() context.Context {
+	if e.ctx == nil {
+		return context.Background()
+	}
+	return e.ctx
 }
 
 func dockerUp(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return exec.CommandContext(ctx, "docker", "info").Run() == nil
+}
+
+var storeVersion = regexp.MustCompile(`^v[0-9]+$`)
+
+// oldPnpmStores lists the store folders next to the one pnpm uses now.
+func oldPnpmStores(e *env) []string {
+	current := e.ask("", "pnpm", "store", "path")
+	if current == "" {
+		return nil
+	}
+	var old []string
+	entries, _ := os.ReadDir(filepath.Dir(current))
+	for _, d := range entries {
+		p := filepath.Join(filepath.Dir(current), d.Name())
+		// Only a folder that is named and laid out like a pnpm store counts.
+		if p != current && d.IsDir() && storeVersion.MatchString(d.Name()) &&
+			(anyExists([]string{filepath.Join(p, "files"), filepath.Join(p, "index")})) {
+			old = append(old, p)
+		}
+	}
+	return old
+}
+
+func stalePnpmStores(e *env) []string {
+	var stale []string
+	for _, store := range oldPnpmStores(e) {
+		if time.Since(newestChange(store, 2)) > 90*24*time.Hour {
+			stale = append(stale, store)
+		}
+	}
+	return stale
+}
+
+// newestChange is the latest modification among dir and its subfolders down
+// to depth levels. A folder's own time only moves when its direct entries
+// change, so looking a little deeper catches recent writes.
+func newestChange(dir string, depth int) time.Time {
+	var newest time.Time
+	base := strings.Count(filepath.Clean(dir), "/")
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		if strings.Count(p, "/")-base >= depth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return newest
+}
+
+// derivedData honors a custom location set in Xcode's preferences.
+func derivedData(e *env) string {
+	return e.ask(filepath.Join(e.home, "Library/Developer/Xcode/DerivedData"),
+		"defaults", "read", "com.apple.dt.Xcode", "IDECustomDerivedDataLocation")
 }
 
 // exec runs a cleanup command, or only names it on a dry run.
@@ -176,8 +399,15 @@ func (e *env) exec(name string, args ...string) {
 		return
 	}
 	logf("  run: %s", line)
-	if out, err := exec.CommandContext(e.ctx, name, args...).CombinedOutput(); err != nil && e.ctx.Err() == nil {
+	if out, err := e.command(e.context(), name, args...).CombinedOutput(); err != nil && e.context().Err() == nil {
 		logf("  failed: %v %s", err, lastLine(out))
+	}
+}
+
+// removePaths deletes exactly what the running cleaner reports as its data.
+func removePaths(e *env) {
+	for _, p := range e.current.paths(e) {
+		e.remove(p)
 	}
 }
 
@@ -185,7 +415,7 @@ func (e *env) exec(name string, args ...string) {
 // per-user temp area so a bad config or a bug cannot reach system files.
 func (e *env) remove(path string) {
 	if !e.removable(path) {
-		logf("  refused to delete %s", path)
+		logf("  refused to delete %s", printable(path))
 		return
 	}
 	if _, err := os.Lstat(path); err != nil {
@@ -318,4 +548,28 @@ func olderThan(dir string, age time.Duration) []string {
 		return nil
 	})
 	return old
+}
+
+// staleChildren lists the folders directly under dir untouched for age. Some
+// tools record use in a marker file instead of the folder itself, so the
+// newer of the two counts.
+func staleChildren(dir string, age time.Duration, marker string) []string {
+	var stale []string
+	entries, _ := os.ReadDir(dir)
+	for _, d := range entries {
+		info, err := d.Info()
+		if err != nil || !d.IsDir() {
+			continue
+		}
+		last := info.ModTime()
+		if marker != "" {
+			if m, err := os.Stat(filepath.Join(dir, d.Name(), marker)); err == nil && m.ModTime().After(last) {
+				last = m.ModTime()
+			}
+		}
+		if time.Since(last) > age {
+			stale = append(stale, filepath.Join(dir, d.Name()))
+		}
+	}
+	return stale
 }

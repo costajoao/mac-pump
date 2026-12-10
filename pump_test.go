@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -59,27 +62,119 @@ func TestPRContaining(t *testing.T) {
 
 func TestPlan(t *testing.T) {
 	e := &env{cfg: defaultConfig()}
-	limited := cleaner{name: "x", action: "wipe", limitGB: func(c Config) int { return c.GoBuildMaxGB }}
-	if run, _ := limited.plan(e, 9*gb); run {
+	limited := cleaner{name: "go-build", action: "wipe"}
+	if run, _, _ := limited.plan(e, 9*gb, true); run {
 		t.Error("under the limit must not run")
 	}
-	if run, _ := limited.plan(e, 10*gb); !run {
+	if run, _, _ := limited.plan(e, 10*gb, true); !run {
 		t.Error("at the limit must run")
 	}
 	low := cleaner{name: "y", lowOnly: true}
-	if run, _ := low.plan(e, 0); run {
+	if run, _, _ := low.plan(e, 0, true); run {
 		t.Error("low-disk cleaner must not run with a healthy disk")
 	}
 	e.low = true
-	if run, _ := low.plan(e, 0); !run {
+	if run, _, _ := low.plan(e, 0, true); !run {
 		t.Error("low-disk cleaner must run when the disk is low")
 	}
 	e.cfg.Disable = []string{"y"}
-	if run, _ := low.plan(e, 0); run {
+	if run, _, _ := low.plan(e, 0, true); run {
 		t.Error("disabled cleaner must not run")
 	}
-	if run, reason := (cleaner{name: "z", need: "no-such-binary-xyz"}).plan(e, 0); run || reason == "" {
-		t.Error("missing binary must not run and must say why")
+	if run, reason, absent := (cleaner{name: "z", need: "no-such-binary-xyz"}).plan(e, 0, true); run || reason == "" || !absent {
+		t.Error("missing binary must not run, must say why, and must count as absent")
+	}
+	withPaths := cleaner{name: "p", paths: func(*env) []string { return nil }}
+	if run, _, absent := withPaths.plan(e, 0, false); run || !absent {
+		t.Error("a cleaner whose data is not on disk must be absent")
+	}
+	held := cleaner{name: "h", hold: func(*env) string { return "still in use" }}
+	if run, reason, absent := held.plan(e, 0, true); run || absent || reason != "still in use" {
+		t.Error("held data must stay and still be listed")
+	}
+	notReady := cleaner{name: "r", ready: func(*env) string { return "tool not set up" }}
+	if run, reason, _ := notReady.plan(e, 0, true); run || reason != "tool not set up" {
+		t.Error("an unmet precondition must stop the cleaner")
+	}
+}
+
+func TestAsk(t *testing.T) {
+	e := &env{}
+	if got := e.ask("/fallback", "no-such-binary-xyz", "path"); got != "/fallback" {
+		t.Errorf("missing tool: got %q", got)
+	}
+	if got := e.ask("/fallback", "echo", "/opt/cache/"); got != "/opt/cache" {
+		t.Errorf("absolute answer should be used and cleaned: got %q", got)
+	}
+	if got := e.ask("/fallback", "echo", "not a path"); got != "/fallback" {
+		t.Errorf("a relative answer must be ignored: got %q", got)
+	}
+	if got := e.ask("/fallback", "printf", "/a\\n/b"); got != "/fallback" {
+		t.Errorf("a multi-line answer must be ignored: got %q", got)
+	}
+	if got := e.ask("/fallback", "false"); got != "/fallback" {
+		t.Errorf("a failing tool must give the fallback: got %q", got)
+	}
+	if len(e.memo) != 5 {
+		t.Errorf("each command should be remembered once, got %d", len(e.memo))
+	}
+}
+
+func TestStaleChildren(t *testing.T) {
+	dir := t.TempDir()
+	old, fresh, touched := filepath.Join(dir, "old"), filepath.Join(dir, "fresh"), filepath.Join(dir, "touched")
+	for _, d := range []string{old, fresh, touched} {
+		os.Mkdir(d, 0o755)
+	}
+	past := time.Now().Add(-40 * 24 * time.Hour)
+	os.Chtimes(old, past, past)
+	os.Chtimes(touched, past, past)
+	os.WriteFile(filepath.Join(touched, "info.plist"), nil, 0o644)
+	os.Chtimes(touched, past, past) // writing the marker bumped the folder again
+	got := staleChildren(dir, 30*24*time.Hour, "info.plist")
+	if len(got) != 1 || got[0] != old {
+		t.Errorf("staleChildren = %v, want only %s", got, old)
+	}
+}
+
+func TestDirSizeOnceCountsHardLinksOnce(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	file := filepath.Join(a, "blob")
+	os.WriteFile(file, make([]byte, 1<<20), 0o644)
+	if err := os.Link(file, filepath.Join(b, "blob")); err != nil {
+		t.Skip("hard links not supported here")
+	}
+	sizes := dirSizesOnce([]string{a, b}, &sync.Map{}, nil)
+	if total, one := sizes[a]+sizes[b], dirSize(a); total > one+one/2 {
+		t.Errorf("hard-linked file counted twice: total %d, single %d", total, one)
+	}
+}
+
+func TestDeepFolders(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{"Projects", "Library/Caches/tool", "Library/CloudStorage/Drive", "Library/Application Support/App"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	got := map[string]bool{}
+	for _, p := range deepFolders(home) {
+		got[tilde(home, p)] = true
+	}
+	for _, want := range []string{"~/Projects", "~/Library/Caches/tool", "~/Library/Application Support/App"} {
+		if !got[want] {
+			t.Errorf("missing %s in %v", want, got)
+		}
+	}
+	// /dev is always another device: a mount inside home must be left out.
+	os.Symlink("/dev", filepath.Join(home, "link-to-dev"))
+	if home2, ok := device(home); ok {
+		if dev, _ := device("/dev"); dev == home2 {
+			t.Skip("/dev is on the same device here")
+		}
+	}
+	for _, never := range []string{"~/Library", "~/Library/Caches", "~/Library/CloudStorage", "~/Library/CloudStorage/Drive", "~/link-to-dev"} {
+		if got[never] {
+			t.Errorf("%s must not be measured as one folder", never)
+		}
 	}
 }
 
@@ -126,8 +221,13 @@ func TestLoadConfig(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 	os.WriteFile(path, []byte(`{"low_disk_gb": 80, "worktrees": {"enabled": true, "roots": ["~/src"]}}`), 0o644)
 	cfg, err := loadConfig(path)
-	if err != nil || cfg.LowDiskGB != 80 || !cfg.Worktrees.Enabled || cfg.GoBuildMaxGB != 10 {
+	if err != nil || cfg.LowDiskGB != 80 || !cfg.Worktrees.Enabled || cfg.LimitsGB["go-build"] != 10 {
 		t.Fatalf("overlay failed: %+v, %v", cfg, err)
+	}
+	os.WriteFile(path, []byte(`{"limits_gb": {"npm": 9}, "go_build_max_gb": 20}`), 0o644)
+	cfg, err = loadConfig(path)
+	if err != nil || cfg.LimitsGB["npm"] != 9 || cfg.LimitsGB["go-build"] != 20 || cfg.LimitsGB["cargo"] != 5 {
+		t.Fatalf("limits: new key, deprecated key and defaults must all apply: %+v, %v", cfg.LimitsGB, err)
 	}
 	if cfg.Worktrees.DeleteRemoteBranch {
 		t.Error("deleting remote branches must stay opt-in")
@@ -216,5 +316,298 @@ func TestWorktreeState(t *testing.T) {
 	}
 	if dirty, _ = worktreeState("?? notes.txt", disposable); !dirty {
 		t.Error("an untracked file must be dirty")
+	}
+}
+
+func TestNewestChange(t *testing.T) {
+	dir := t.TempDir()
+	deep := filepath.Join(dir, "index", "ab")
+	os.MkdirAll(deep, 0o755)
+	past := time.Now().Add(-200 * 24 * time.Hour)
+	for _, d := range []string{deep, filepath.Join(dir, "index"), dir} {
+		os.Chtimes(d, past, past)
+	}
+	if got := newestChange(dir, 2); time.Since(got) < 199*24*time.Hour {
+		t.Errorf("an untouched store should look old, got %v", got)
+	}
+	os.WriteFile(filepath.Join(deep, "pkg.json"), nil, 0o644) // a recent install touches a leaf folder
+	if got := newestChange(dir, 2); time.Since(got) > time.Hour {
+		t.Errorf("a recent write two levels down should count, got %v", got)
+	}
+}
+
+func TestCommandsNeverRunInTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	e := &env{home: home}
+	if got := e.command(context.Background(), "true").Dir; got != home {
+		t.Errorf("tools must run from home, not the current repository: got %q", got)
+	}
+	// pwd reports where the tool really ran.
+	if got := e.ask("/fallback", "pwd"); got == "/fallback" || filepath.Base(got) != filepath.Base(home) {
+		t.Errorf("ask ran in %q, want the home directory", got)
+	}
+}
+
+func TestOldPnpmStoresOnlyMatchesStores(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs a shell")
+	}
+	root := t.TempDir()
+	for _, d := range []string{"v11/files", "v10/index", "v3/files", "v2-notes", "vault", "v9"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	e := &env{home: root, memo: map[string]string{"pnpm store path": filepath.Join(root, "v11")}}
+	got := map[string]bool{}
+	for _, p := range oldPnpmStores(e) {
+		got[filepath.Base(p)] = true
+	}
+	if !got["v10"] || !got["v3"] || len(got) != 2 {
+		t.Errorf("want only v10 and v3 (store layout, not the current one), got %v", got)
+	}
+}
+
+func TestSystemScanAndReportRefusal(t *testing.T) {
+	r := systemScan()
+	for i := 1; i < len(r.Areas); i++ {
+		if r.Areas[i].Bytes > r.Areas[i-1].Bytes {
+			t.Fatal("areas must be sorted largest first")
+		}
+	}
+	for _, a := range r.Areas {
+		if a.Bytes <= 0 || a.Note == "" {
+			t.Errorf("area %s must have a size and a note", a.Path)
+		}
+	}
+	if os.Geteuid() != 0 {
+		if r.Root {
+			t.Error("an unprivileged scan must be marked partial")
+		}
+		if err := writeReport(r); err == nil {
+			t.Error("an unprivileged user must not be able to write the report")
+		}
+	}
+}
+
+func TestAgo(t *testing.T) {
+	if got := ago(time.Now().Add(-5 * time.Hour)); got != "5 hours ago" {
+		t.Errorf("ago = %q", got)
+	}
+	if got := ago(time.Now().Add(-72 * time.Hour)); got != "3 days ago" {
+		t.Errorf("ago = %q", got)
+	}
+}
+
+func TestPrintableStripsEscapes(t *testing.T) {
+	if got := printable("/Library/Caches/evil\x1b[2J\x07name\n"); got != "/Library/Caches/evil?[2J?name?" {
+		t.Errorf("printable = %q", got)
+	}
+	if got := tilde("/Users/a", "/Users/a/x\x1b]0;t\x9c"); got != "~/x?]0;t?" {
+		t.Errorf("tilde must sanitize too: %q", got)
+	}
+	if got := printable("~/Library/Application Support/Café"); got != "~/Library/Application Support/Café" {
+		t.Errorf("ordinary names must pass through: %q", got)
+	}
+}
+
+func TestCoarseReport(t *testing.T) {
+	r := coarse(systemReport{Areas: []systemArea{
+		{Path: "/big", Bytes: 7_654_321_000}, {Path: "/small", Bytes: 499_999_999}, {Path: "/edge", Bytes: 549_000_000},
+	}})
+	if len(r.Areas) != 2 || r.Areas[0].Bytes != 7_700_000_000 || r.Areas[1].Bytes != 500_000_000 {
+		t.Errorf("want rounded sizes and no small areas, got %+v", r.Areas)
+	}
+}
+
+func TestDue(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		ago  time.Duration
+		low  bool
+		want bool
+	}{
+		{time.Hour, false, false}, {24 * time.Hour, false, true},
+		{time.Hour, true, false}, {7 * time.Hour, true, true}, {7 * time.Hour, false, false},
+	}
+	for _, c := range cases {
+		if got := due(now.Add(-c.ago), now, c.low); got != c.want {
+			t.Errorf("due(%v ago, low=%v) = %v", c.ago, c.low, got)
+		}
+	}
+	if !due(time.Time{}, now, false) {
+		t.Error("a first run is always due")
+	}
+}
+
+func TestTopMemory(t *testing.T) {
+	ps := ` 600000 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+ 700000 /Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+ 900000 /opt/homebrew/bin/node
+ 100 /usr/sbin/small
+garbage`
+	got := topMemory(ps)
+	if len(got) != 2 || got[0].name != "Google Chrome" || got[0].bytes != 1300000*1024 || got[1].name != "node" {
+		t.Errorf("topMemory = %+v", got)
+	}
+}
+
+func TestBarAndSpark(t *testing.T) {
+	if got := bar(0.5, 4); got != "██░░" {
+		t.Errorf("bar = %q", got)
+	}
+	if got := bar(0.001, 4); got != "█░░░" {
+		t.Errorf("a non-zero share must show: %q", got)
+	}
+	if got := bar(7, 3); got != "███" {
+		t.Errorf("bar must clamp: %q", got)
+	}
+	if got := spark([]int64{0, 50, 100}); got != "▁▄█" {
+		t.Errorf("spark = %q", got)
+	}
+	if got := spark([]int64{5, 5}); got != "▁▁" {
+		t.Errorf("flat spark = %q", got)
+	}
+}
+
+func TestHistoryKeepsOneSamplePerDay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "history")
+	day := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	recordFree(path, day, 10)
+	recordFree(path, day.Add(2*time.Hour), 20) // same day replaces
+	got := recordFree(path, day.Add(24*time.Hour), 30)
+	if len(got) != 2 || got[0] != 20 || got[1] != 30 {
+		t.Errorf("history = %v", got)
+	}
+	var lines []string
+	for i := 0; i < 120; i++ {
+		lines = addSample(lines, fmt.Sprintf("day%03d", i), int64(i))
+	}
+	if len(lines) != 90 || lines[89] != "day119 119" {
+		t.Errorf("history must keep the newest 90, got %d ending %q", len(lines), lines[len(lines)-1])
+	}
+}
+
+func TestProgressIsSilentWithoutTerminal(t *testing.T) {
+	p := startProgress("x", 3) // stderr is not a terminal under go test
+	p.step()
+	p.finish()
+	if p.n.Load() != 1 {
+		t.Error("step must count")
+	}
+}
+
+// sandbox builds a throwaway home with caches in known states and an empty
+// PATH, so no real tool runs and nothing outside the sandbox can be touched.
+func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	files := map[string]string{
+		"npm":        ".npm/_cacache/content/blob",
+		"npmOther":   ".npm/_logs/keep.log",
+		"oldLog":     ".config/gcloud/logs/2020/old.log",
+		"newLog":     ".config/gcloud/logs/2026/new.log",
+		"oldBuild":   "Library/Developer/Xcode/DerivedData/Old-abc/info.plist",
+		"freshBuild": "Library/Developer/Xcode/DerivedData/Fresh-def/info.plist",
+		"document":   "Documents/thesis.txt",
+	}
+	for k, rel := range files {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files[k] = p
+	}
+	for _, k := range []string{"oldLog", "oldBuild"} {
+		os.Chtimes(files[k], old, old)
+		os.Chtimes(filepath.Dir(files[k]), old, old)
+	}
+	cfg := defaultConfig()
+	cfg.LimitsGB["npm"] = 0 // no limit: always clean
+	return &env{ctx: context.Background(), cfg: cfg, home: home, dry: dry}, files
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+func TestCleanDryRunDeletesNothing(t *testing.T) {
+	e, files := sandbox(t, true)
+	cmdClean(e)
+	for k, p := range files {
+		if !exists(p) {
+			t.Errorf("dry run deleted %s (%s)", k, p)
+		}
+	}
+}
+
+func TestCleanDeletesOnlyWhatIsStale(t *testing.T) {
+	e, files := sandbox(t, false)
+	cmdClean(e)
+	for _, k := range []string{"npm", "oldLog", "oldBuild"} {
+		if exists(files[k]) {
+			t.Errorf("%s should have been cleaned: %s", k, files[k])
+		}
+	}
+	for _, k := range []string{"npmOther", "newLog", "freshBuild", "document"} {
+		if !exists(files[k]) {
+			t.Errorf("%s must survive a clean: %s", k, files[k])
+		}
+	}
+}
+
+func TestCleanHonorsDisable(t *testing.T) {
+	e, files := sandbox(t, false)
+	e.cfg.Disable = []string{"npm", "gcloud-logs"}
+	cmdClean(e)
+	if !exists(files["npm"]) || !exists(files["oldLog"]) {
+		t.Error("a disabled cleaner must not delete anything")
+	}
+	if exists(files["oldBuild"]) {
+		t.Error("cleaners that are not disabled must still run")
+	}
+}
+
+func TestScanChangesNothingButHistory(t *testing.T) {
+	e, files := sandbox(t, false)
+	cmdScan(e, true)
+	for k, p := range files {
+		if !exists(p) {
+			t.Errorf("scan deleted %s (%s)", k, p)
+		}
+	}
+	if !exists(filepath.Join(e.home, ".config/mac-pump/history")) {
+		t.Error("scan should record a free-space sample")
+	}
+}
+
+func TestSystemRunNeedsRootUnlessDry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+	if err := systemRun(false); err == nil {
+		t.Error("a real system run must refuse to start without root")
+	}
+	if err := systemRun(true); err != nil {
+		t.Errorf("a dry system run needs no privileges: %v", err)
+	}
+}
+
+func TestReportRoundTrip(t *testing.T) {
+	in := systemReport{Version: "1", Root: true, Areas: []systemArea{{Path: "/a", Bytes: 5 * gb, Note: "n"}}}
+	data, err := json.Marshal(coarse(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out systemReport
+	if err := json.Unmarshal(data, &out); err != nil || len(out.Areas) != 1 || out.Areas[0].Bytes != 5*gb || !out.Root {
+		t.Errorf("report did not survive a round trip: %+v %v", out, err)
+	}
+}
+
+func TestSnapshotCount(t *testing.T) {
+	if snapshotCount(1) != "1 local Time Machine snapshot" || snapshotCount(3) != "3 local Time Machine snapshots" {
+		t.Error("wrong plural")
 	}
 }
