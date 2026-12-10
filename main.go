@@ -26,6 +26,7 @@ Usage:
       --aggressive             also run the low-disk cleaners now
   mac-pump config [init]       show the effective config, or write a default file
   mac-pump system <command>    optional root helper for system-level leftovers
+      scan                     measure system areas (complete only with sudo)
       run [--dry-run]          run the root-only cleanup once
       install | uninstall      add or remove the daily LaunchDaemon (needs sudo)
       status                   show whether the helper is installed
@@ -163,6 +164,13 @@ func cmdScan(e *env, deep bool) {
 		}
 	}
 
+	if r, ok := readReport(); ok {
+		fmt.Printf("\n%s %s\n", bold("System areas"), dim("(measured by the root helper "+ago(r.Generated)+")"))
+		printAreas(r)
+	} else {
+		fmt.Println("\n" + dim("System areas need root to measure: `sudo mac-pump system scan` once, or `sudo mac-pump system install` for a daily report."))
+	}
+
 	if found := findings(e.home); len(found) > 0 {
 		fmt.Println("\n" + bold("Worth a look"))
 		for _, f := range found {
@@ -278,6 +286,18 @@ func cmdSystem(args []string) {
 	}
 	var err error
 	switch sub {
+	case "scan":
+		if isTTY {
+			fmt.Fprint(os.Stderr, dim("measuring system areas…\r"))
+		}
+		r := systemScan()
+		fmt.Println(bold("System areas"))
+		printAreas(r)
+		if !r.Root {
+			fmt.Println(dim("\nPartial: most of these are unreadable without root. Run `sudo mac-pump system scan`."))
+		} else if err := writeReport(r); err == nil {
+			fmt.Println(dim("\nSaved, so a plain `mac-pump scan` shows these too."))
+		}
 	case "run":
 		err = systemRun(len(args) > 1 && args[1] == "--dry-run")
 	case "install":

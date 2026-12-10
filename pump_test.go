@@ -356,3 +356,34 @@ func TestOldPnpmStoresOnlyMatchesStores(t *testing.T) {
 		t.Errorf("want only v10 and v3 (store layout, not the current one), got %v", got)
 	}
 }
+
+func TestSystemScanAndReportRefusal(t *testing.T) {
+	r := systemScan()
+	for i := 1; i < len(r.Areas); i++ {
+		if r.Areas[i].Bytes > r.Areas[i-1].Bytes {
+			t.Fatal("areas must be sorted largest first")
+		}
+	}
+	for _, a := range r.Areas {
+		if a.Bytes <= 0 || a.Note == "" {
+			t.Errorf("area %s must have a size and a note", a.Path)
+		}
+	}
+	if os.Geteuid() != 0 {
+		if r.Root {
+			t.Error("an unprivileged scan must be marked partial")
+		}
+		if err := writeReport(r); err == nil {
+			t.Error("an unprivileged user must not be able to write the report")
+		}
+	}
+}
+
+func TestAgo(t *testing.T) {
+	if got := ago(time.Now().Add(-5 * time.Hour)); got != "5 hours ago" {
+		t.Errorf("ago = %q", got)
+	}
+	if got := ago(time.Now().Add(-72 * time.Hour)); got != "3 days ago" {
+		t.Errorf("ago = %q", got)
+	}
+}

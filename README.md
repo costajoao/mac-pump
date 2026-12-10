@@ -175,20 +175,30 @@ This cleaner needs `git` and an authenticated [`gh`](https://cli.github.com).
 
 ## System helper (optional, root)
 
-A few leftovers belong to root: the installer macOS leaves behind after an
-update (tens of gigabytes) and rotated system logs. The helper is a
-LaunchDaemon that removes those once a day.
+Part of a full disk is outside your home folder, where only root can look: the
+installer macOS leaves behind after an update (tens of gigabytes), swap, other
+users' temp folders, the Spotlight index, system-wide app data.
 
 ```sh
-mac-pump system run --dry-run     # preview, no privileges needed
-sudo mac-pump system install      # add the daily helper
+sudo mac-pump system scan         # measure system areas once and save the result
+mac-pump system run --dry-run     # preview the root cleanup, no privileges needed
+sudo mac-pump system install      # daily helper: cleanup plus a fresh report
 sudo mac-pump system uninstall    # remove it
 ```
 
+The helper is a LaunchDaemon that does two things once a day:
+
+- **Cleans three things:** macOS installer data older than 14 days, rotated
+  system logs older than 30 days, and core dumps older than 7 days.
+- **Measures the system areas** and saves a report, so a plain `mac-pump scan`
+  shows them with a note on what each one is. Everything else in that list is
+  reported, never deleted.
+
 It is designed to hold as little privilege as a root job can:
 
-- It runs a fixed list of two tasks. It takes no arguments, reads no config
-  file, and opens no socket, so nothing an unprivileged process controls reaches it.
+- It runs a fixed task list. It takes no arguments, reads no config file, and
+  opens no socket. The report is a file it writes and you read: nothing an
+  unprivileged process controls flows back to it.
 - The binary is copied to `/Library/PrivilegedHelperTools`, owned by root.
   Homebrew's prefix is writable by your user, and a root job must not run a file
   you (or malware running as you) can replace. After an upgrade, run
@@ -198,6 +208,9 @@ It is designed to hold as little privilege as a root job can:
   symlink cannot redirect it somewhere else.
 - Installer data is only removed when every file in it is older than 14 days, so
   an update that is being staged is never touched.
+
+macOS protects some folders even from root. If an area you expect is missing,
+that is the likely reason.
 
 ## Why did my free space not go up?
 
