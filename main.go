@@ -20,7 +20,7 @@ const usage = `mac-pump keeps a developer Mac from filling up.
 
 Usage:
   mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
-      --deep                   also rank every folder in your home (takes a few minutes)
+      --deep                   also rank every folder in your home (a couple of minutes)
   mac-pump clean [flags]       remove regenerable data
       --dry-run                print what would happen, change nothing
       --aggressive             also run the low-disk cleaners now
@@ -150,7 +150,7 @@ func cmdScan(e *env, deep bool) {
 
 	if deep {
 		if isTTY {
-			fmt.Fprint(os.Stderr, dim("walking your home folder, this takes a few minutes…\r"))
+			fmt.Fprint(os.Stderr, dim("walking your home folder, this takes a couple of minutes…\r"))
 		}
 		folders := deepFolders(e.home)
 		all := dirSizesOnce(folders, &sync.Map{})
@@ -247,7 +247,7 @@ func cmdClean(e *env) {
 	}
 	logf("done: %s free (was %s)", human(after), human(before))
 	if n := localSnapshots(); n > 0 && !e.dry {
-		logf("note: %d local Time Machine snapshots can hold freed space for up to 24 hours", n)
+		logf("note: %s can hold freed space for up to 24 hours", snapshotCount(n))
 	}
 }
 

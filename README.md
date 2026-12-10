@@ -55,7 +55,7 @@ go install github.com/costajoao/mac-pump@latest
 
 ```sh
 mac-pump                    # read-only report: where the disk went, what a cleanup would do
-mac-pump scan --deep        # also rank every folder in your home (takes a few minutes)
+mac-pump scan --deep        # also rank every folder in your home (a couple of minutes)
 mac-pump clean --dry-run    # preview a cleanup, change nothing
 mac-pump clean              # do it
 ```

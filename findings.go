@@ -23,7 +23,7 @@ func findings(home string) []string {
 		out = append(out, fmt.Sprintf("%s of swap in use. A restart returns it; it grows back when memory is short.", human(swap)))
 	}
 	if n := localSnapshots(); n > 0 {
-		out = append(out, fmt.Sprintf("%d local Time Machine snapshots. Space freed today can stay held for up to 24 hours.", n))
+		out = append(out, fmt.Sprintf("%s. Space freed today can stay held for up to 24 hours.", snapshotCount(n)))
 	}
 
 	backups, _ := os.ReadDir(filepath.Join(home, "Library/Application Support/MobileSync/Backup"))
@@ -82,4 +82,11 @@ func corruptPlists(paths []string) []string {
 		}
 	}
 	return bad
+}
+
+func snapshotCount(n int) string {
+	if n == 1 {
+		return "1 local Time Machine snapshot"
+	}
+	return fmt.Sprintf("%d local Time Machine snapshots", n)
 }
