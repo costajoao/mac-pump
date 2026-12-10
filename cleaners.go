@@ -415,7 +415,7 @@ func removePaths(e *env) {
 // per-user temp area so a bad config or a bug cannot reach system files.
 func (e *env) remove(path string) {
 	if !e.removable(path) {
-		logf("  refused to delete %s", path)
+		logf("  refused to delete %s", printable(path))
 		return
 	}
 	if _, err := os.Lstat(path); err != nil {

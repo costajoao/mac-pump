@@ -387,3 +387,24 @@ func TestAgo(t *testing.T) {
 		t.Errorf("ago = %q", got)
 	}
 }
+
+func TestPrintableStripsEscapes(t *testing.T) {
+	if got := printable("/Library/Caches/evil\x1b[2J\x07name\n"); got != "/Library/Caches/evil?[2J?name?" {
+		t.Errorf("printable = %q", got)
+	}
+	if got := tilde("/Users/a", "/Users/a/x\x1b]0;t\x9c"); got != "~/x?]0;t?" {
+		t.Errorf("tilde must sanitize too: %q", got)
+	}
+	if got := printable("~/Library/Application Support/Café"); got != "~/Library/Application Support/Café" {
+		t.Errorf("ordinary names must pass through: %q", got)
+	}
+}
+
+func TestCoarseReport(t *testing.T) {
+	r := coarse(systemReport{Areas: []systemArea{
+		{Path: "/big", Bytes: 7_654_321_000}, {Path: "/small", Bytes: 499_999_999}, {Path: "/edge", Bytes: 549_000_000},
+	}})
+	if len(r.Areas) != 2 || r.Areas[0].Bytes != 7_700_000_000 || r.Areas[1].Bytes != 500_000_000 {
+		t.Errorf("want rounded sizes and no small areas, got %+v", r.Areas)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -41,9 +42,22 @@ func human(b int64) string {
 // tilde shortens the home directory so output is safe to paste in an issue.
 func tilde(home, p string) string {
 	if p == home || strings.HasPrefix(p, home+"/") {
-		return "~" + p[len(home):]
+		p = "~" + p[len(home):]
 	}
-	return p
+	return printable(p)
+}
+
+// printable replaces control characters. File names come from disk, and in
+// shared folders from other users, so a name carrying terminal escape
+// sequences must not reach the terminal as-is.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		// RuneError covers bytes that are not valid UTF-8, such as a raw C1 control.
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == utf8.RuneError {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // logf prints one line; scheduled runs (no terminal) get a timestamp.

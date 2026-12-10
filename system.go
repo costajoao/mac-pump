@@ -38,12 +38,12 @@ func systemRun(dry bool) error {
 	report := func(path string, err error) {
 		switch {
 		case dry:
-			logf("  would delete: %s", path)
+			logf("  would delete: %s", printable(path))
 		case err != nil:
 			// SIP-protected leftovers fail here even for root; that is expected.
-			logf("  kept (protected): %s", path)
+			logf("  kept (protected): %s", printable(path))
 		default:
-			logf("  delete: %s", path)
+			logf("  delete: %s", printable(path))
 		}
 	}
 
@@ -186,7 +186,7 @@ func writeReport(r systemReport) error {
 	if !rootOnly("/Library", reportDir) {
 		return fmt.Errorf("%s is not a root-only folder", reportDir)
 	}
-	data, err := json.MarshalIndent(r, "", "  ")
+	data, err := json.MarshalIndent(coarse(r), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -199,6 +199,22 @@ func writeReport(r systemReport) error {
 		return err
 	}
 	return root.Rename("system-report.json.new", "system-report.json")
+}
+
+// coarse is what goes in the world-readable file: only areas large enough to
+// be shown, with sizes rounded to 100 MB. Exact byte counts of folders only
+// root can read would let any local user watch them change.
+func coarse(r systemReport) systemReport {
+	const step = gb / 10
+	out := r
+	out.Areas = nil
+	for _, a := range r.Areas {
+		if a.Bytes >= gb/2 {
+			a.Bytes = (a.Bytes + step/2) / step * step
+			out.Areas = append(out.Areas, a)
+		}
+	}
+	return out
 }
 
 func readReport() (systemReport, bool) {
@@ -216,7 +232,7 @@ func printAreas(r systemReport) {
 		if i == 15 || a.Bytes < gb/2 {
 			break
 		}
-		fmt.Printf("  %9s  %s\n             %s\n", human(a.Bytes), a.Path, dim(a.Note))
+		fmt.Printf("  %9s  %s\n             %s\n", human(a.Bytes), printable(a.Path), dim(printable(a.Note)))
 	}
 }
 
