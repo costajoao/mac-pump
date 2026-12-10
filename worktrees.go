@@ -28,6 +28,39 @@ func prContaining(branch, head string, prs []mergedPR, isAncestor func(commit, o
 	return 0
 }
 
+// worktreeState reads `git status --porcelain --ignored`. dirty means modified
+// or untracked files. precious lists git-ignored paths that are not known
+// build output: a .env, a local database, an export.
+func worktreeState(status string, disposable []string) (dirty bool, precious []string) {
+	for _, line := range strings.Split(status, "\n") {
+		if len(line) < 4 {
+			continue
+		}
+		if !strings.HasPrefix(line, "!! ") {
+			dirty = true
+			continue
+		}
+		path := strings.Trim(line[3:], `"`)
+		if !isDisposable(path, disposable) {
+			precious = append(precious, path)
+		}
+	}
+	return dirty, precious
+}
+
+// isDisposable reports whether any component of path matches a disposable
+// pattern, so apps/web/node_modules/ counts as node_modules.
+func isDisposable(path string, disposable []string) bool {
+	for _, part := range strings.Split(strings.Trim(path, "/"), "/") {
+		for _, pattern := range disposable {
+			if ok, _ := filepath.Match(pattern, part); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
@@ -102,7 +135,12 @@ func cleanWorktrees(e *env) {
 			if err != nil {
 				continue // detached HEAD
 			}
-			if status, err := git(dir, "status", "--porcelain"); err != nil || status != "" {
+			status, err := git(dir, "status", "--porcelain", "--ignored")
+			if err != nil {
+				continue
+			}
+			dirty, precious := worktreeState(status, wt.Disposable)
+			if dirty {
 				continue
 			}
 			if strings.Contains(inUse, "n"+dir+"\n") || strings.Contains(inUse, "n"+dir+"/") {
@@ -119,6 +157,13 @@ func cleanWorktrees(e *env) {
 				return err == nil
 			})
 			if number == 0 {
+				continue
+			}
+			if len(precious) > 0 {
+				// Removing a worktree deletes git-ignored files too, and those
+				// can be the only copy of local data. Never decide that alone.
+				logf("  kept %s (PR #%d merged): ignored files that are not build output, such as %s",
+					tilde(e.home, dir), number, precious[0])
 				continue
 			}
 			if e.dry {

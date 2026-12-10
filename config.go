@@ -30,6 +30,9 @@ type WorktreesConfig struct {
 	Roots              []string `json:"roots"`
 	IdleDays           int      `json:"idle_days"`
 	DeleteRemoteBranch bool     `json:"delete_remote_branch"`
+	// Git-ignored names that are safe to lose with a worktree. A worktree
+	// holding any other ignored file is kept.
+	Disposable []string `json:"disposable"`
 }
 
 func defaultConfig() Config {
@@ -40,7 +43,12 @@ func defaultConfig() Config {
 		PoetryCacheMaxGB: 2,
 		Disable:          []string{},
 		Watch:            []string{},
-		Worktrees:        WorktreesConfig{Roots: []string{}, IdleDays: 2},
+		Worktrees: WorktreesConfig{Roots: []string{}, IdleDays: 2, Disposable: []string{
+			"node_modules", "dist", "build", "out", "target", "coverage", "tmp",
+			".next", ".nuxt", ".svelte-kit", ".turbo", ".vite", ".parcel-cache", ".cache",
+			"__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+			".gradle", ".terraform", ".eslintcache", "*.tsbuildinfo", ".DS_Store",
+		}},
 	}
 }
 

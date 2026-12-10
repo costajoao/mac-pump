@@ -146,6 +146,10 @@ a linked worktree only when all of these hold:
    Commits made after the merge keep the worktree.
 3. Its HEAD has not moved for `idle_days`.
 4. No running process has its working directory inside it.
+5. Its git-ignored files are all build output (`node_modules`, `dist`, `.next`,
+   `__pycache__` and the like, see `worktrees.disposable`). Removing a worktree
+   deletes ignored files too, so one that holds a `.env`, a local database or an
+   export is kept and reported.
 
 The local branch is deleted with the worktree. The remote branch is deleted only
 with `delete_remote_branch`, and only if it still points at the merged commit.

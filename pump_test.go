@@ -200,3 +200,21 @@ func TestRemoveInsideRefusesEscape(t *testing.T) {
 		t.Errorf("a file inside base should be deleted: %v", err)
 	}
 }
+
+func TestWorktreeState(t *testing.T) {
+	disposable := defaultConfig().Worktrees.Disposable
+	dirty, precious := worktreeState("!! node_modules/\n!! apps/web/.next/\n!! tsconfig.tsbuildinfo", disposable)
+	if dirty || len(precious) != 0 {
+		t.Errorf("only build output: dirty=%v precious=%v", dirty, precious)
+	}
+	dirty, precious = worktreeState("!! node_modules/\n!! .env\n!! data/export.csv", disposable)
+	if dirty || len(precious) != 2 || precious[0] != ".env" {
+		t.Errorf("local data must be precious: dirty=%v precious=%v", dirty, precious)
+	}
+	if dirty, _ = worktreeState(" M main.go\n!! node_modules/", disposable); !dirty {
+		t.Error("a modified file must be dirty")
+	}
+	if dirty, _ = worktreeState("?? notes.txt", disposable); !dirty {
+		t.Error("an untracked file must be dirty")
+	}
+}
