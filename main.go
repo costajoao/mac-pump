@@ -272,10 +272,17 @@ func cmdClean(e *env) {
 		logf("low disk: aggressive cleaners enabled")
 	}
 
-	for _, c := range cleaners() {
+	// In a terminal a progress line sits under the log; a scheduled run only logs.
+	all := cleaners()
+	var p *progress
+	if stderrIsTerminal() {
+		p = startProgress("cleaning", len(all)+1)
+	}
+	for _, c := range all {
 		if ctx.Err() != nil {
 			break
 		}
+		p.begin(c.name)
 		paths := c.measured(e)
 		var size int64
 		if e.cfg.LimitsGB[c.name] > 0 { // measuring is only needed to compare against a limit
@@ -288,11 +295,14 @@ func cmdClean(e *env) {
 			e.current = c
 			c.run(e)
 		}
+		p.step()
 	}
 	if e.cfg.Worktrees.Enabled && ctx.Err() == nil {
+		p.begin("worktrees")
 		logf("worktrees: merged git worktrees")
 		cleanWorktrees(e)
 	}
+	p.finish()
 
 	after, _ := diskSpace()
 	if ctx.Err() != nil {

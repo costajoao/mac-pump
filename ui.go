@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -65,6 +66,17 @@ func spark(values []int64) string {
 	return b.String()
 }
 
+// screen keeps log lines and progress frames from interleaving.
+var (
+	screen   sync.Mutex
+	spinning atomic.Bool
+)
+
+func stderrIsTerminal() bool {
+	fi, err := os.Stderr.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 // progress animates a spinner, a bar, the elapsed time and the folder being
 // measured on stderr. Without a terminal it prints one plain line instead, so
 // logs and pipes stay clean but a long wait is never silent.
@@ -79,7 +91,7 @@ type progress struct {
 
 func startProgress(label string, total int) *progress {
 	p := &progress{label: label, total: max(total, 1), quit: make(chan struct{}), done: make(chan struct{})}
-	if fi, err := os.Stderr.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+	if !stderrIsTerminal() {
 		fmt.Fprintln(os.Stderr, label+"…")
 		close(p.done)
 		return p
@@ -90,13 +102,19 @@ func startProgress(label string, total int) *progress {
 		tick := time.NewTicker(80 * time.Millisecond)
 		defer tick.Stop()
 		start, color := time.Now(), os.Getenv("NO_COLOR") == ""
+		spinning.Store(true)
 		for i := 0; ; i++ {
 			current, _ := p.current.Load().(string)
+			screen.Lock()
 			fmt.Fprint(os.Stderr, "\r\x1b[K"+progressLine(frames[i%len(frames)], p.label, int(p.n.Load()), p.total,
 				time.Since(start), current, terminalWidth(), color))
+			screen.Unlock()
 			select {
 			case <-p.quit:
+				screen.Lock()
+				spinning.Store(false)
 				fmt.Fprint(os.Stderr, "\r\x1b[K")
+				screen.Unlock()
 				return
 			case <-tick.C:
 			}
@@ -147,6 +165,9 @@ func (p *progress) step() {
 }
 
 func (p *progress) finish() {
+	if p == nil {
+		return
+	}
 	close(p.quit)
 	<-p.done
 }
@@ -191,6 +212,11 @@ func logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	if !isTTY {
 		line = time.Now().Format("2006-01-02 15:04:05 ") + line
+	}
+	screen.Lock()
+	defer screen.Unlock()
+	if spinning.Load() {
+		fmt.Fprint(os.Stderr, "\r\x1b[K") // lift the progress line; the next frame redraws it below
 	}
 	fmt.Println(line)
 }

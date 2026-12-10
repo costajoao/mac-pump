@@ -646,3 +646,8 @@ func TestProgressLine(t *testing.T) {
 	nilProgress.begin("x") // must not panic
 	nilProgress.step()
 }
+
+func TestNilProgressFinish(t *testing.T) {
+	var p *progress
+	p.finish() // a scheduled clean has no progress; this must not panic
+}
