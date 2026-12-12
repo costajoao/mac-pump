@@ -512,6 +512,9 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		"newLog":     ".config/gcloud/logs/2026/new.log",
 		"oldBuild":   "Library/Developer/Xcode/DerivedData/Old-abc/info.plist",
 		"freshBuild": "Library/Developer/Xcode/DerivedData/Fresh-def/info.plist",
+		"oldEnv":     "Library/Caches/pypoetry/virtualenvs/old-abc-py3.12/pyvenv.cfg",
+		"freshEnv":   "Library/Caches/pypoetry/virtualenvs/fresh-def-py3.12/pyvenv.cfg",
+		"liveEnv":    "Library/Caches/pypoetry/virtualenvs/live-ghi-py3.12/lib/python3.12/site-packages/pkg.py",
 		"document":   "Documents/thesis.txt",
 	}
 	for k, rel := range files {
@@ -524,10 +527,12 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		}
 		files[k] = p
 	}
-	for _, k := range []string{"oldLog", "oldBuild"} {
+	for _, k := range []string{"oldLog", "oldBuild", "oldEnv"} {
 		os.Chtimes(files[k], old, old)
 		os.Chtimes(filepath.Dir(files[k]), old, old)
 	}
+	// created long ago, but a package was installed today
+	os.Chtimes(filepath.Join(home, "Library/Caches/pypoetry/virtualenvs/live-ghi-py3.12"), old, old)
 	cfg := defaultConfig()
 	cfg.LimitsGB["npm"] = 0 // no limit: always clean
 	return &env{ctx: context.Background(), cfg: cfg, home: home, dry: dry}, files
@@ -548,12 +553,12 @@ func TestCleanDryRunDeletesNothing(t *testing.T) {
 func TestCleanDeletesOnlyWhatIsStale(t *testing.T) {
 	e, files := sandbox(t, false)
 	cmdClean(e)
-	for _, k := range []string{"npm", "oldLog", "oldBuild"} {
+	for _, k := range []string{"npm", "oldLog", "oldBuild", "oldEnv"} {
 		if exists(files[k]) {
 			t.Errorf("%s should have been cleaned: %s", k, files[k])
 		}
 	}
-	for _, k := range []string{"npmOther", "newLog", "freshBuild", "document"} {
+	for _, k := range []string{"npmOther", "newLog", "freshBuild", "freshEnv", "liveEnv", "document"} {
 		if !exists(files[k]) {
 			t.Errorf("%s must survive a clean: %s", k, files[k])
 		}

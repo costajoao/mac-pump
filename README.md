@@ -95,6 +95,7 @@ Everything here can be rebuilt or downloaded again.
 | `bun` | Bun install cache | At 5 GB or more |
 | `pip` | pip cache | At 2 GB or more |
 | `poetry` | Poetry downloads (virtualenvs are kept) | At 2 GB or more |
+| `poetry-envs` | Poetry virtualenvs with no package installed or updated for 30 days | Always |
 | `cargo` | Cargo registry and git checkouts | At 5 GB or more |
 | `cocoapods` | CocoaPods cache | At 2 GB or more |
 | `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
