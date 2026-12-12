@@ -515,6 +515,10 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		"oldEnv":     "Library/Caches/pypoetry/virtualenvs/old-abc-py3.12/pyvenv.cfg",
 		"freshEnv":   "Library/Caches/pypoetry/virtualenvs/fresh-def-py3.12/pyvenv.cfg",
 		"liveEnv":    "Library/Caches/pypoetry/virtualenvs/live-ghi-py3.12/lib/python3.12/site-packages/pkg.py",
+		"oldCopy":    "Library/Containers/com.apple.mail/Data/Library/Mail Downloads/A1/old.pdf",
+		"newCopy":    "Library/Containers/com.apple.mail/Data/Library/Mail Downloads/B2/new.pdf",
+		"oldDmg":     "Downloads/Installer.DMG",
+		"newPkg":     "Downloads/fresh.pkg",
 		"document":   "Documents/thesis.txt",
 	}
 	for k, rel := range files {
@@ -527,7 +531,7 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		}
 		files[k] = p
 	}
-	for _, k := range []string{"oldLog", "oldBuild", "oldEnv"} {
+	for _, k := range []string{"oldLog", "oldBuild", "oldEnv", "oldCopy", "oldDmg"} {
 		os.Chtimes(files[k], old, old)
 		os.Chtimes(filepath.Dir(files[k]), old, old)
 	}
@@ -536,6 +540,13 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 	cfg := defaultConfig()
 	cfg.LimitsGB["npm"] = 0 // no limit: always clean
 	return &env{ctx: context.Background(), cfg: cfg, home: home, dry: dry}, files
+}
+
+func TestOldInstallersAreCountedNotDeleted(t *testing.T) {
+	e, _ := sandbox(t, false)
+	if n, size := oldInstallers(filepath.Join(e.home, "Downloads")); n != 1 || size != 1 {
+		t.Errorf("oldInstallers = %d files, %d bytes; want 1 file of 1 byte", n, size)
+	}
 }
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
@@ -553,12 +564,12 @@ func TestCleanDryRunDeletesNothing(t *testing.T) {
 func TestCleanDeletesOnlyWhatIsStale(t *testing.T) {
 	e, files := sandbox(t, false)
 	cmdClean(e)
-	for _, k := range []string{"npm", "oldLog", "oldBuild", "oldEnv"} {
+	for _, k := range []string{"npm", "oldLog", "oldBuild", "oldEnv", "oldCopy"} {
 		if exists(files[k]) {
 			t.Errorf("%s should have been cleaned: %s", k, files[k])
 		}
 	}
-	for _, k := range []string{"npmOther", "newLog", "freshBuild", "freshEnv", "liveEnv", "document"} {
+	for _, k := range []string{"npmOther", "newLog", "freshBuild", "freshEnv", "liveEnv", "newCopy", "oldDmg", "newPkg", "document"} {
 		if !exists(files[k]) {
 			t.Errorf("%s must survive a clean: %s", k, files[k])
 		}

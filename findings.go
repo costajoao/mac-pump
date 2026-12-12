@@ -37,6 +37,12 @@ func findings(home string) []string {
 			out = append(out, fmt.Sprintf("iOS device backup of %s, %s: %s", human(size), age, tilde(home, p)))
 		}
 	}
+	if size := dirSize(filepath.Join(home, ".Trash")); size > gb {
+		out = append(out, fmt.Sprintf("%s in the Trash. Empty it, or let Finder remove items after 30 days (Finder settings, Advanced).", human(size)))
+	}
+	if n, size := oldInstallers(filepath.Join(home, "Downloads")); n > 0 {
+		out = append(out, fmt.Sprintf("%d installers (.dmg, .pkg) older than 30 days in ~/Downloads, %s", n, human(size)))
+	}
 	if size := dirSize("/Users/Deleted Users"); size > 0 {
 		out = append(out, fmt.Sprintf("%s kept from deleted user accounts in /Users/Deleted Users", human(size)))
 	}
@@ -55,6 +61,21 @@ func findings(home string) []string {
 		out = append(out, "preference file does not parse: "+tilde(home, bad))
 	}
 	return out
+}
+
+// oldInstallers counts disk images and packages sitting in dir for 30 days.
+// Reported, never deleted: a .dmg can also be an archive someone made.
+func oldInstallers(dir string) (n int, size int64) {
+	entries, _ := os.ReadDir(dir)
+	for _, d := range entries {
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() && (ext == ".dmg" || ext == ".pkg") &&
+			time.Since(info.ModTime()) > 30*24*time.Hour {
+			n++
+			size += info.Size()
+		}
+	}
+	return n, size
 }
 
 // launchProgram returns the absolute program a launchd job starts, if it names one.

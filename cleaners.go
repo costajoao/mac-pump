@@ -212,6 +212,16 @@ func cleaners() []cleaner {
 			},
 		},
 		{
+			name: "mail-downloads", about: "Attachments opened from Mail", action: "delete copies older than 30 days",
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.home, "Library/Containers/com.apple.mail/Data/Library/Mail Downloads")}
+			},
+			run: func(e *env) {
+				// copies only: the message in Mail keeps the attachment
+				e.removeFiles(olderThan(e.current.paths(e)[0], 30*24*time.Hour), "attachment copies older than 30 days")
+			},
+		},
+		{
 			name: "docker-unused", about: "Docker images unused for 14 days", action: "prune", need: "docker", lowOnly: true,
 			run: func(e *env) {
 				if dockerUp(e.context()) {
