@@ -577,6 +577,13 @@ func TestLeftoversNeedAGoneVendorAndOldData(t *testing.T) {
 	}
 }
 
+func TestBarPlistEscapesPaths(t *testing.T) {
+	got := barPlist("/a&b/mac-pump-bar", "/a&b/mac-pump")
+	if !strings.Contains(got, "<string>/a&amp;b/mac-pump-bar</string><string>/a&amp;b/mac-pump</string>") {
+		t.Errorf("paths not escaped or out of order:\n%s", got)
+	}
+}
+
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
 
 func TestCleanDryRunDeletesNothing(t *testing.T) {
