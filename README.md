@@ -249,6 +249,10 @@ mac-pump app install      # start it now and at every login
 mac-pump app uninstall    # remove it
 ```
 
+The app also runs the scheduled cleanup, once an hour like the Homebrew service,
+so with the app installed you can drop the service (`brew services stop mac-pump`)
+and have one background item less. Its log is `~/Library/Logs/mac-pump.log`.
+
 It is a separate program, `MacPump.app`, with no cleanup logic of its own: it
 draws what `mac-pump scan --json` reports and runs `mac-pump clean`. Only one
 copy runs at a time, and it restarts itself after an upgrade.

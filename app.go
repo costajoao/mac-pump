@@ -77,12 +77,16 @@ func cmdApp(home string, args []string) error {
 			return fmt.Errorf("launchctl bootstrap: %v %s", err, out)
 		}
 		fmt.Println("Installed. MacPump starts now and at every login.")
+		// The app runs the scheduled cleanup itself, so the Homebrew service is one background item too many.
+		if exec.Command("launchctl", "print", domain+"/sh.brew.mac-pump").Run() == nil {
+			fmt.Println("The app now runs the scheduled cleanup. To drop the extra background item: brew services stop mac-pump")
+		}
 	case "uninstall":
 		_ = exec.Command("launchctl", "bootout", domain+"/"+appLabel).Run()
 		if err := os.Remove(appPlistPath(home, appLabel)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		fmt.Println("Removed MacPump from the menu bar.")
+		fmt.Println("Removed MacPump from the menu bar. Scheduled cleanups stopped with it; to keep them: brew services start mac-pump")
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

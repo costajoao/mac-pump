@@ -105,6 +105,16 @@ final class Model: ObservableObject {
         }
     }
 
+    // The hourly tick: mac-pump itself decides whether a cleanup is due, and installs an
+    // update when that is turned on. Output goes to ~/Library/Logs/mac-pump.log.
+    func scheduledClean() {
+        if cleaning { return }
+        run(["clean", "--scheduled"], log: NSHomeDirectory() + "/Library/Logs/mac-pump.log") { _, _ in
+            self.afterUpdate()
+            self.run(["scan", "--json", "--quick"]) { out, _ in self.noteUpdate(decodeReport(out)) }
+        }
+    }
+
     func installUpdate() {
         if updating { return }
         updating = true
@@ -164,13 +174,23 @@ final class Model: ObservableObject {
     }
 
     // Runs mac-pump off the main thread and returns what it printed on stdout.
-    private func run(_ args: [String], done: @escaping (Data, Int32) -> Void) {
+    // With a log path, everything it prints is appended to that file instead.
+    private func run(_ args: [String], log: String? = nil, done: @escaping (Data, Int32) -> Void) {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: cli)
         process.arguments = args
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        if let log {
+            FileManager.default.createFile(atPath: log, contents: nil) // keeps a file that is already there
+            if let file = FileHandle(forWritingAtPath: log) {
+                file.seekToEndOfFile()
+                process.standardOutput = file
+                process.standardError = file
+                try? pipe.fileHandleForWriting.close() // nothing will write to it
+            }
+        }
         DispatchQueue.global().async {
             var out = Data()
             var status: Int32 = -1
@@ -483,6 +503,7 @@ final class Bar: NSObject, NSMenuDelegate {
     var window: NSWindow?
     var measuring: AnyCancellable?
     var checks: Timer?
+    var hourly: Timer?
 
     override init() {
         super.init()
@@ -499,6 +520,9 @@ final class Bar: NSObject, NSMenuDelegate {
             self?.model.checkForUpdate()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.model.checkForUpdate() }
+        hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            self?.model.scheduledClean()
+        }
     }
 
     // Where this program's file really is, and when it was written.
