@@ -52,7 +52,12 @@ func decodeReport(_ data: Data) -> Report? {
     return try? decoder.decode(Report.self, from: data)
 }
 
-func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+func bytes(_ n: Int64) -> String {
+    let f = ByteCountFormatter()
+    f.countStyle = .file
+    f.allowsNonnumericFormatting = false // "0 KB", not "Zero KB"
+    return f.string(fromByteCount: n)
+}
 
 // MARK: - State shared by the menu and the window
 
@@ -186,40 +191,49 @@ struct AboutView: View {
     }
 }
 
+// Built from the same cards as the overview, so both tabs share margins and spacing.
 struct SettingsView: View {
     @ObservedObject var model: Model
 
     var body: some View {
-        if let s = model.settings {
-            Form {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
                 if let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                Section("Disk") {
-                    Stepper("Run the low-disk cleaners under \(s.lowDiskGB) GB free",
-                            value: Binding(get: { s.lowDiskGB }, set: { model.set("low_disk_gb", String($0)) }),
-                            in: 5...500, step: 5)
-                }
-                Section {
-                    Toggle("Remove merged, clean, idle git worktrees",
-                           isOn: Binding(get: { s.worktrees }, set: { model.set("worktrees.enabled", String($0)) }))
-                } header: {
-                    Text("Git")
-                } footer: {
-                    Text("The folders to search are set as worktrees.roots in ~/.config/mac-pump/config.json.")
-                }
-                Section("Cleaners") {
-                    ForEach(s.cleaners ?? []) { c in
-                        Toggle(isOn: Binding(get: { c.enabled }, set: { model.set("disable." + c.name, String(!$0)) })) {
-                            Text(c.about)
-                            Text(c.name).font(.caption).foregroundStyle(.secondary)
+                if let s = model.settings {
+                    Card(title: "Disk") {
+                        Stepper("Run the low-disk cleaners under \(s.lowDiskGB) GB free",
+                                value: Binding(get: { s.lowDiskGB }, set: { model.set("low_disk_gb", String($0)) }),
+                                in: 5...500, step: 5)
+                    }
+                    Card(title: "Git") {
+                        row("Remove merged, clean, idle git worktrees",
+                            "The folders to search are set as worktrees.roots in ~/.config/mac-pump/config.json.",
+                            Binding(get: { s.worktrees }, set: { model.set("worktrees.enabled", String($0)) }))
+                    }
+                    Card(title: "Cleaners") {
+                        ForEach(s.cleaners ?? []) { c in
+                            row(c.about, c.name,
+                                Binding(get: { c.enabled }, set: { model.set("disable." + c.name, String(!$0)) }))
                         }
                     }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
-            .formStyle(.grouped)
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(18)
+        }
+    }
+
+    func row(_ title: String, _ detail: String, _ isOn: Binding<Bool>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
         }
     }
 }
