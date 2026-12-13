@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 const (
@@ -73,7 +74,15 @@ func cmdApp(home string, args []string) error {
 			return err
 		}
 		_ = exec.Command("launchctl", "bootout", domain+"/"+appLabel).Run() // replace a previous install
-		if out, err := exec.Command("launchctl", "bootstrap", domain, appPlistPath(home, appLabel)).CombinedOutput(); err != nil {
+		// bootout returns before the old job is gone, and bootstrap fails until it is.
+		var out []byte
+		for try := 0; try < 10; try++ {
+			if out, err = exec.Command("launchctl", "bootstrap", domain, appPlistPath(home, appLabel)).CombinedOutput(); err == nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if err != nil {
 			return fmt.Errorf("launchctl bootstrap: %v %s", err, out)
 		}
 		fmt.Println("Installed. MacPump starts now and at every login.")
