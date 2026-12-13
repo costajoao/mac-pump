@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>MacPump</string>
   <key>CFBundleIdentifier</key><string>com.github.costajoao.mac-pump.app</string>
   <key>CFBundleExecutable</key><string>MacPump</string>
+  <key>CFBundleIconFile</key><string>MacPump</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

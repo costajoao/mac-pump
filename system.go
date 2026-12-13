@@ -20,10 +20,12 @@ import (
 // writable by the user, and a root job must never execute a file the user can
 // replace.
 const (
-	helperPath  = "/Library/PrivilegedHelperTools/mac-pump"
-	daemonLabel = "com.github.costajoao.mac-pump.system"
-	daemonPlist = "/Library/LaunchDaemons/" + daemonLabel + ".plist"
-	daemonLog   = "/var/log/mac-pump-system.log"
+	// The file name is what macOS lists under Login Items.
+	helperPath    = "/Library/PrivilegedHelperTools/MacPump Agent"
+	oldHelperPath = "/Library/PrivilegedHelperTools/mac-pump" // the name before 0.8
+	daemonLabel   = "com.github.costajoao.mac-pump.system"
+	daemonPlist   = "/Library/LaunchDaemons/" + daemonLabel + ".plist"
+	daemonLog     = "/var/log/mac-pump-system.log"
 )
 
 const systemLogs = "/private/var/log"
@@ -304,11 +306,13 @@ func systemInstall() error {
 	if err := copyFile(self, helperPath); err != nil {
 		return err
 	}
+	_ = os.Remove(oldHelperPath)
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>%s</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>%s</string></array>
   <key>ProgramArguments</key>
   <array><string>%s</string><string>system</string><string>run</string></array>
   <key>StartCalendarInterval</key>
@@ -318,7 +322,7 @@ func systemInstall() error {
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
-`, daemonLabel, helperPath, daemonLog, daemonLog)
+`, daemonLabel, appLabel, helperPath, daemonLog, daemonLog)
 	if err := os.WriteFile(daemonPlist, []byte(plist), 0o644); err != nil {
 		return err
 	}
@@ -335,7 +339,7 @@ func systemUninstall() error {
 		return fmt.Errorf("needs root: sudo mac-pump system uninstall")
 	}
 	_ = exec.Command("launchctl", "bootout", "system/"+daemonLabel).Run()
-	for _, p := range []string{daemonPlist, helperPath} {
+	for _, p := range []string{daemonPlist, helperPath, oldHelperPath} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}

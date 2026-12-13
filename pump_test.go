@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -617,7 +619,7 @@ func TestSetConfig(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o755)
 	os.WriteFile(path, []byte(`{"watch": ["~/keep-me"], "disable": ["uv"]}`), 0o644)
 	for _, kv := range [][2]string{
-		{"low_disk_gb", "25"}, {"worktrees.enabled", "true"},
+		{"low_disk_gb", "25"}, {"worktrees.enabled", "true"}, {"auto_update", "true"},
 		{"disable.npm", "true"}, {"disable.npm", "true"}, {"disable.uv", "false"},
 	} {
 		if err := setConfig(path, kv[0], kv[1]); err != nil {
@@ -628,7 +630,7 @@ func TestSetConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the written file must load: %v", err)
 	}
-	if cfg.LowDiskGB != 25 || !cfg.Worktrees.Enabled || strings.Join(cfg.Disable, ",") != "npm" {
+	if cfg.LowDiskGB != 25 || !cfg.Worktrees.Enabled || !cfg.AutoUpdate || strings.Join(cfg.Disable, ",") != "npm" {
 		t.Errorf("settings not applied: %+v", cfg)
 	}
 	if len(cfg.Watch) != 1 || cfg.Watch[0] != "~/keep-me" {
@@ -637,7 +639,7 @@ func TestSetConfig(t *testing.T) {
 	before := mustRead(t, path)
 	for _, kv := range [][2]string{
 		{"low_disk_gb", "0"}, {"low_disk_gb", "lots"}, {"worktrees.enabled", "maybe"},
-		{"disable.no-such-cleaner", "true"}, {"worktrees.roots", "true"}, {"", "true"},
+		{"disable.no-such-cleaner", "true"}, {"worktrees.roots", "true"}, {"", "true"}, {"auto_update", "yes please"},
 	} {
 		if err := setConfig(path, kv[0], kv[1]); err == nil {
 			t.Errorf("set %q=%q should be refused", kv[0], kv[1])
@@ -739,6 +741,66 @@ func TestPubCacheIsKeptForGlobalTools(t *testing.T) {
 	cmdClean(e)
 	if !exists(pkg) {
 		t.Error("packages that a globally activated tool runs from must stay")
+	}
+}
+
+func TestNewer(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"0.8.0", "0.7.9", true}, {"v1.0.0", "0.99.99", true}, {"0.10.0", "0.9.0", true},
+		{"0.7.0", "0.7.0", false}, {"0.6.9", "0.7.0", false},
+		{"", "0.7.0", false}, {"1.0", "0.7.0", false}, {"9.9.9; rm -rf /", "0.7.0", false},
+	} {
+		if got := newer(c.a, c.b); got != c.want {
+			t.Errorf("newer(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestUpdateCheck(t *testing.T) {
+	answer := `{"tag_name": "v99.1.0"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, answer)
+	}))
+	defer server.Close()
+	state := filepath.Join(t.TempDir(), "state")
+
+	if got := updateAvailable(state); got != "" {
+		t.Errorf("before any check, updateAvailable = %q", got)
+	}
+	if latest, err := checkLatest(state, server.URL); err != nil || latest != "99.1.0" {
+		t.Fatalf("checkLatest = %q, %v", latest, err)
+	}
+	if got := updateAvailable(state); got != "99.1.0" {
+		t.Errorf("updateAvailable = %q, want 99.1.0", got)
+	}
+
+	// An answer that is not a plain version is refused and changes nothing.
+	for _, bad := range []string{`{"tag_name": "v1.0.0\u001b[31m"}`, `{"tag_name": "latest"}`, `not json`, `{}`} {
+		answer = bad
+		if _, err := checkLatest(state, server.URL); err == nil {
+			t.Errorf("answer %q should be refused", bad)
+		}
+	}
+	if got := updateAvailable(state); got != "99.1.0" {
+		t.Errorf("a refused answer changed the state: %q", got)
+	}
+
+	// The same version as this build is not an update.
+	answer = `{"tag_name": "v` + version + `"}`
+	if _, err := checkLatest(state, server.URL); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateAvailable(state); got != "" {
+		t.Errorf("the running version must not be offered: %q", got)
+	}
+}
+
+func TestUpdateCheckSurvivesNoNetwork(t *testing.T) {
+	if _, err := checkLatest(t.TempDir(), "http://127.0.0.1:1/none"); err == nil {
+		t.Error("an unreachable server must be an error, not a version")
 	}
 }
 
