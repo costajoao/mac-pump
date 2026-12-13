@@ -163,9 +163,26 @@ struct MainView: View {
         TabView {
             ReportView(model: model).tabItem { Text("Overview") }
             SettingsView(model: model).tabItem { Text("Settings") }
+            AboutView(version: model.report?.version).tabItem { Text("About") }
         }
         .padding(.top, 8)
         .frame(minWidth: 640, minHeight: 520)
+    }
+}
+
+struct AboutView: View {
+    let version: String?
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "internaldrive.fill").font(.system(size: 56)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("MacPump").font(.system(size: 28, weight: .semibold, design: .rounded))
+            Text(version.map { "Version \($0)" } ?? "Version unknown").foregroundStyle(.secondary)
+            Text("Keeps a developer Mac from filling up.")
+            Link("github.com/costajoao/mac-pump", destination: URL(string: "https://github.com/costajoao/mac-pump")!)
+            Text("MIT license").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -229,7 +246,6 @@ struct ReportView: View {
                         consumers(r.consumers ?? [])
                         if let findings = r.findings, !findings.isEmpty { worthALook(findings) }
                     }
-                    Text("MacPump \(r.version)").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(18)
