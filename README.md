@@ -223,6 +223,19 @@ It is designed to hold as little privilege as a root job can:
 macOS protects some folders even from root. If an area you expect is missing,
 that is the likely reason.
 
+## Menu bar item
+
+Optional. A small item in the menu bar shows free space and the last cleanup,
+and opens the report, a preview, or a cleanup in a Terminal window.
+
+```sh
+mac-pump bar install      # start it now and at every login
+mac-pump bar uninstall    # remove it
+```
+
+It is a separate program, `mac-pump-bar`, that only reads two things (free space
+and the time of the last cleanup) and runs `mac-pump` for everything else.
+
 ## Why did my free space not go up?
 
 Time Machine takes a local snapshot every hour and keeps it for a day. A
@@ -235,6 +248,7 @@ when space runs out, and `mac-pump clean` thins them once free space is under
 
 ```sh
 brew services stop mac-pump
+mac-pump bar uninstall            # only if you installed the menu bar item
 sudo mac-pump system uninstall    # only if you installed the helper
 brew uninstall mac-pump
 rm -rf ~/.config/mac-pump

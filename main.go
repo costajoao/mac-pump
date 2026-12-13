@@ -27,6 +27,8 @@ Usage:
       --aggressive             also run the low-disk cleaners now
       --scheduled              for the hourly service: run only when a run is due
   mac-pump config [init]       show the effective config, or write a default file
+  mac-pump bar install | uninstall
+                               optional menu bar item: free space, last cleanup, shortcuts
   mac-pump system <command>    optional root helper for system-level leftovers
       scan                     measure system areas (complete only with sudo)
       run [--dry-run]          run the root-only cleanup once
@@ -82,9 +84,13 @@ func main() {
 			}
 		}
 		cmdClean(e)
-		if *scheduled && !e.dry {
+		if !e.dry { // a manual clean counts too: the next scheduled run waits its turn
 			_ = os.MkdirAll(filepath.Dir(stamp), 0o755)
 			_ = os.WriteFile(stamp, nil, 0o644)
+		}
+	case "bar":
+		if err := cmdBar(home, args); err != nil {
+			fail(err)
 		}
 	case "config":
 		cmdConfig(home, len(args) > 0 && args[0] == "init")
