@@ -1,35 +1,307 @@
-// Menu bar item for mac-pump: free space, the last cleanup, and shortcuts to the CLI.
-// It holds no logic of its own; every action runs the mac-pump binary given as argument 1.
+// Menu bar item for mac-pump: free space, the cleanup plan, past cleanups, and a
+// button to clean now. It holds no cleanup logic: it draws what `mac-pump scan --json`
+// reports and runs `mac-pump clean`. The mac-pump binary is argument 1.
 import AppKit
+import Charts
+import SwiftUI
+
+// MARK: - What `mac-pump scan --json` prints. Sizes are bytes.
+
+struct Report: Decodable {
+    struct Row: Decodable, Identifiable {
+        let name: String, about: String, size: Int64, run: Bool, note: String
+        var id: String { name }
+    }
+    struct Sized: Decodable, Identifiable {
+        let path: String, size: Int64
+        var id: String { path }
+    }
+    struct Day: Decodable, Identifiable {
+        let day: String, free: Int64
+        var id: String { day }
+    }
+    struct Cleanup: Decodable, Identifiable {
+        let time: Date, before: Int64, after: Int64
+        var id: Date { time }
+    }
+    let version: String
+    let free: Int64, total: Int64, low: Int64
+    // Go writes an empty list as null.
+    let history: [Day]?, plan: [Row]?, consumers: [Sized]?, cleanups: [Cleanup]?, findings: [String]?
+    let partial: Bool? // true when nothing was measured: no plan, folders or findings
+}
+
+func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+// MARK: - State shared by the menu and the window
+
+final class Model: ObservableObject {
+    let cli = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump"
+    @Published var report: Report?
+    @Published var loading = false
+    @Published var cleaning = false
+    @Published var problem: String?
+
+    // Measuring takes a minute or two, so what is already known is shown first
+    // and the measured parts fill in behind it. A report from before stays up meanwhile.
+    func reload() {
+        if loading { return }
+        loading = true
+        if report == nil {
+            run(["scan", "--json", "--quick"]) { out, _ in
+                if self.report == nil { self.report = self.decode(out) }
+            }
+        }
+        run(["scan", "--json"]) { out, _ in
+            self.loading = false
+            if let report = self.decode(out) {
+                self.report = report
+                self.problem = nil
+            } else {
+                self.problem = "mac-pump did not return a report. Run `mac-pump scan` in a terminal to see why."
+            }
+        }
+    }
+
+    private func decode(_ data: Data) -> Report? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(Report.self, from: data)
+    }
+
+    func clean() {
+        if cleaning { return }
+        cleaning = true
+        run(["clean"]) { _, status in
+            self.cleaning = false
+            self.problem = status == 0 ? nil : "The cleanup ended with an error. Run `mac-pump clean` in a terminal to see it."
+            self.reload()
+        }
+    }
+
+    // Runs mac-pump off the main thread and returns what it printed on stdout.
+    private func run(_ args: [String], done: @escaping (Data, Int32) -> Void) {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: cli)
+        process.arguments = args
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        DispatchQueue.global().async {
+            var out = Data()
+            var status: Int32 = -1
+            if (try? process.run()) != nil {
+                out = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                status = process.terminationStatus
+            }
+            DispatchQueue.main.async { done(out, status) }
+        }
+    }
+}
+
+// MARK: - The window
+
+struct Card<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+}
+
+struct Meter: View {
+    let fraction: Double
+    let color: Color
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                Capsule().fill(color).frame(width: max(6, geo.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+    }
+}
+
+struct ReportView: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let problem = model.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                if let r = model.report {
+                    disk(r)
+                    if let history = r.history, history.count > 1 { timeline(history, low: r.low) }
+                    cleanups(r.cleanups ?? [])
+                    if r.partial == true {
+                        Card(title: "Next cleanup") {
+                            HStack { ProgressView().controlSize(.small); Text("Measuring folders…").foregroundStyle(.secondary) }
+                        }
+                    } else {
+                        plan(r.plan ?? [])
+                        consumers(r.consumers ?? [])
+                        if let findings = r.findings, !findings.isEmpty { worthALook(findings) }
+                    }
+                    Text("mac-pump \(r.version)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(18)
+        }
+        .frame(minWidth: 640, minHeight: 520)
+    }
+
+    func disk(_ r: Report) -> some View {
+        let color: Color = r.free < r.low ? .red : (r.free < 2 * r.low ? .orange : .green)
+        let used = Double(r.total - r.free) / Double(max(r.total, 1))
+        return Card(title: "Disk") {
+            HStack(alignment: .firstTextBaseline) {
+                Text(bytes(r.free)).font(.system(size: 34, weight: .semibold, design: .rounded))
+                Text("free of \(bytes(r.total))").foregroundStyle(.secondary)
+                Spacer()
+                if model.loading { ProgressView().controlSize(.small) }
+                Button("Refresh") { model.reload() }.disabled(model.loading)
+                Button(model.cleaning ? "Cleaning…" : "Clean Now") { model.clean() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.cleaning)
+            }
+            Meter(fraction: used, color: color).frame(height: 12)
+                .accessibilityLabel("Disk \(Int(used * 100 + 0.5)) percent used")
+            Text("\(Int(used * 100 + 0.5))% used · low-disk cleaners start under \(bytes(r.low)) free")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    func timeline(_ history: [Report.Day], low: Int64) -> some View {
+        Card(title: "Free space, last \(history.count) days") {
+            Chart {
+                ForEach(history) { d in
+                    AreaMark(x: .value("Day", d.day), y: .value("Free GB", Double(d.free) / 1e9))
+                        .foregroundStyle(Color.accentColor.opacity(0.2))
+                    LineMark(x: .value("Day", d.day), y: .value("Free GB", Double(d.free) / 1e9))
+                    PointMark(x: .value("Day", d.day), y: .value("Free GB", Double(d.free) / 1e9))
+                }
+                RuleMark(y: .value("Low", Double(low) / 1e9))
+                    .foregroundStyle(.red.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            }
+            .chartYAxisLabel("GB free")
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) }
+            .frame(height: 140)
+        }
+    }
+
+    func plan(_ rows: [Report.Row]) -> some View {
+        Card(title: "Next cleanup") {
+            ForEach(rows) { row in
+                HStack(spacing: 10) {
+                    Image(systemName: row.run ? "checkmark.circle.fill" : "pause.circle")
+                        .foregroundStyle(row.run ? Color.green : Color.secondary)
+                        .accessibilityLabel(row.run ? "Will be cleaned" : "Kept")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.about)
+                        Text((row.run ? "" : "Kept: ") + row.note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(row.size >= 0 ? bytes(row.size) : "").monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    func cleanups(_ list: [Report.Cleanup]) -> some View {
+        Card(title: "Past cleanups") {
+            if list.isEmpty {
+                Text("None recorded yet.").foregroundStyle(.secondary)
+            }
+            ForEach(list.prefix(10)) { c in
+                HStack {
+                    Text(c.time.formatted(date: .abbreviated, time: .shortened))
+                    Spacer()
+                    Text("freed \(bytes(max(c.after - c.before, 0)))").monospacedDigit()
+                    Text("\(bytes(c.after)) free after").monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 150, alignment: .trailing)
+                }
+            }
+            if !list.isEmpty {
+                Text("Space held by a Time Machine snapshot shows up as freed only a day later.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    func consumers(_ list: [Report.Sized]) -> some View {
+        let largest = Double(max(list.first?.size ?? 1, 1))
+        return Card(title: "Largest known folders") {
+            ForEach(list) { c in
+                HStack(spacing: 10) {
+                    Text(c.path).lineLimit(1).truncationMode(.middle).frame(width: 260, alignment: .leading)
+                    Meter(fraction: Double(c.size) / largest, color: .accentColor).frame(height: 8)
+                    Text(bytes(c.size)).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 80, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    func worthALook(_ findings: [String]) -> some View {
+        Card(title: "Worth a look") {
+            ForEach(findings, id: \.self) { f in
+                Label(f, systemImage: "exclamationmark.circle").textSelection(.enabled)
+            }
+        }
+    }
+}
+
+// MARK: - The menu bar item
 
 final class Bar: NSObject, NSMenuDelegate {
-    let cli = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump"
+    let model = Model()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let launched = Bar.binary()
+    var window: NSWindow?
 
     override init() {
         super.init()
         // A template image: macOS draws it black or white to suit the menu bar.
-        item.button?.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: "mac-pump")
+        item.button?.image = NSImage(systemSymbolName: "internaldrive.fill", accessibilityDescription: "mac-pump")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
     }
 
+    // Where this program's file really is, and when it was written.
+    static func binary() -> (path: String, written: Date?) {
+        let path = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path
+        return (path, (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)
+    }
+
     // Rebuilt on every open, so the numbers are never stale and nothing polls.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        // An upgrade replaced the file: exit with an error so launchd starts the new one.
+        let now = Bar.binary()
+        if now.written != nil, now.path != launched.path || now.written != launched.written { exit(1) }
+
         menu.removeAllItems()
         menu.addItem(withTitle: freeSpace(), action: nil, keyEquivalent: "")
         menu.addItem(withTitle: lastCleanup(), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        add(menu, "Open Report", #selector(report))
-        add(menu, "Preview Cleanup", #selector(preview))
-        add(menu, "Clean Now", #selector(clean))
+        menu.addItem(withTitle: "Open mac-pump", action: #selector(open), keyEquivalent: "").target = self
+        if model.cleaning {
+            menu.addItem(withTitle: "Cleaning…", action: nil, keyEquivalent: "")
+        } else {
+            menu.addItem(withTitle: "Clean Now", action: #selector(clean), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    }
-
-    func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
-        menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
     }
 
     func freeSpace() -> String {
@@ -37,8 +309,7 @@ final class Bar: NSObject, NSMenuDelegate {
         guard let v = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: keys),
               let free = v.volumeAvailableCapacity, let total = v.volumeTotalCapacity
         else { return "Free space unknown" }
-        let f = ByteCountFormatter()
-        return "\(f.string(fromByteCount: Int64(free))) free of \(f.string(fromByteCount: Int64(total)))"
+        return "\(bytes(Int64(free))) free of \(bytes(Int64(total)))"
     }
 
     func lastCleanup() -> String {
@@ -48,22 +319,30 @@ final class Bar: NSObject, NSMenuDelegate {
         return "Last cleanup " + RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
     }
 
-    @objc func report() { run("scan") }
-    @objc func preview() { run("clean --dry-run") }
-    @objc func clean() { run("clean") }
+    @objc func clean() { model.clean() }
 
-    // Opens a Terminal window through a .command file, which needs no Automation permission.
-    func run(_ args: String) {
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("mac-pump.command")
-        let quoted = "'" + cli.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        do {
-            try "#!/bin/sh\n\(quoted) \(args)\n".write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            NSWorkspace.shared.open(script)
-        } catch {
-            NSLog("mac-pump-bar: %@", error.localizedDescription)
+    @objc func open() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+            w.title = "mac-pump"
+            w.isReleasedWhenClosed = false
+            w.contentViewController = NSHostingController(rootView: ReportView(model: model))
+            w.setContentSize(NSSize(width: 720, height: 760))
+            w.center()
+            window = w
         }
+        model.reload()
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
+}
+
+// One icon only: a new copy asks any older one to quit. A clean quit is not restarted by launchd.
+for other in NSWorkspace.shared.runningApplications
+where other.processIdentifier != getpid() && other.executableURL?.lastPathComponent == "mac-pump-bar" {
+    other.terminate()
 }
 
 let app = NSApplication.shared

@@ -22,13 +22,15 @@ const usage = `mac-pump keeps a developer Mac from filling up.
 Usage:
   mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
       --deep                   also rank every folder in your home (a couple of minutes)
+      --json [--quick]         the same report as JSON, for other programs;
+                               --quick leaves out what needs measuring
   mac-pump clean [flags]       remove regenerable data
       --dry-run                print what would happen, change nothing
       --aggressive             also run the low-disk cleaners now
       --scheduled              for the hourly service: run only when a run is due
   mac-pump config [init]       show the effective config, or write a default file
   mac-pump bar install | uninstall
-                               optional menu bar item: free space, last cleanup, shortcuts
+                               optional menu bar item: free space, report, preview, clean now
   mac-pump system <command>    optional root helper for system-level leftovers
       scan                     measure system areas (complete only with sudo)
       run [--dry-run]          run the root-only cleanup once
@@ -64,7 +66,13 @@ func main() {
 	case "scan":
 		fs := flag.NewFlagSet("scan", flag.ExitOnError)
 		deep := fs.Bool("deep", false, "also rank every folder in your home")
+		asJSON := fs.Bool("json", false, "print the report as JSON, for other programs")
+		quick := fs.Bool("quick", false, "with --json: only what needs no measuring")
 		_ = fs.Parse(args)
+		if *asJSON {
+			scanJSON(newEnv(home, false, false), *quick)
+			return
+		}
 		cmdScan(newEnv(home, false, false), *deep)
 	case "clean":
 		fs := flag.NewFlagSet("clean", flag.ExitOnError)
@@ -127,17 +135,23 @@ func newEnv(home string, dry, aggressive bool) *env {
 	}
 }
 
-func cmdScan(e *env, deep bool) {
-	all := cleaners()
-	watch := watchList(e)
+// measure sizes everything the cleaners and the watch list point at.
+func measure(e *env) (all []cleaner, watch []string, sizes map[string]int64) {
+	all = cleaners()
+	watch = watchList(e)
 	var paths []string
 	for _, c := range all {
 		paths = append(paths, c.measured(e)...)
 	}
 	paths = append(paths, watch...)
 	p := startProgress("measuring caches", len(paths))
-	sizes := dirSizesOnce(paths, nil, p)
+	sizes = dirSizesOnce(paths, nil, p)
 	p.finish()
+	return all, watch, sizes
+}
+
+func cmdScan(e *env, deep bool) {
+	all, watch, sizes := measure(e)
 
 	free, total := diskSpace()
 	fmt.Printf("%s %s\n\n", bold("mac-pump"), version)
@@ -161,34 +175,18 @@ func cmdScan(e *env, deep bool) {
 	fmt.Println()
 
 	fmt.Println(bold("Cleanup plan"))
-	var absent []string
-	for _, c := range all {
-		size, present := int64(0), false
-		for _, p := range c.measured(e) {
-			if sizes[p] >= 0 {
-				size, present = size+sizes[p], true
-			}
-		}
-		run, reason, gone := c.plan(e, size, present)
-		if gone {
-			absent = append(absent, c.name)
-			continue
-		}
+	rows, absent := planRows(e, all, sizes)
+	for _, r := range rows {
 		col := "-"
-		if present {
-			col = human(size)
+		if r.Size >= 0 {
+			col = human(r.Size)
 		}
-		mark, note := green("clean"), reason
-		if !run {
-			mark, note = dim("keep "), dim(reason)
+		mark, note := green("clean"), r.Note
+		if !r.Run {
+			mark, note = dim("keep "), dim(r.Note)
 		}
-		fmt.Printf("  %-17s %9s  %s  %s\n", c.name, col, mark, note)
+		fmt.Printf("  %-17s %9s  %s  %s\n", r.Name, col, mark, note)
 	}
-	wt := dim("keep   off (set worktrees.enabled and worktrees.roots)")
-	if e.cfg.Worktrees.Enabled {
-		wt = green("clean") + "  remove merged, clean, idle git worktrees"
-	}
-	fmt.Printf("  %-17s %9s  %s\n", "worktrees", "-", wt)
 	if len(absent) > 0 {
 		fmt.Println(dim("  not on this Mac: " + strings.Join(absent, ", ")))
 	}
@@ -231,6 +229,12 @@ func cmdScan(e *env, deep bool) {
 		}
 	}
 
+	if past := pastCleanups(filepath.Join(filepath.Dir(configPath(e.home)), "cleanups"), 8); len(past) > 0 {
+		fmt.Println("\n" + bold("Last cleanups"))
+		for _, l := range past {
+			fmt.Println("  " + l)
+		}
+	}
 	if found := findings(e.home); len(found) > 0 {
 		fmt.Println("\n" + bold("Worth a look"))
 		for _, f := range found {
@@ -316,6 +320,9 @@ func cmdClean(e *env) {
 		os.Exit(130)
 	}
 	logf("done: %s free (was %s)", human(after), human(before))
+	if !e.dry {
+		recordCleanup(filepath.Join(filepath.Dir(configPath(e.home)), "cleanups"), time.Now(), before, after)
+	}
 	if n := localSnapshots(); n > 0 && !e.dry {
 		logf("note: %s can hold freed space for up to 24 hours", snapshotCount(n))
 	}
