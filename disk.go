@@ -255,6 +255,50 @@ func recordFree(path string, now time.Time, free int64) []int64 {
 	return out
 }
 
+// recordCleanup appends one "time before after" line per real cleanup and
+// keeps the last 200. Failing to write only costs the history.
+func recordCleanup(path string, now time.Time, before, after int64) {
+	data, _ := os.ReadFile(path)
+	lines := append(nonEmptyLines(string(data)), fmt.Sprintf("%s %d %d", now.Format(time.RFC3339), before, after))
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, []byte(strings.Join(lines[max(0, len(lines)-200):], "\n")+"\n"), 0o644)
+}
+
+// pastCleanups renders the last n cleanups, newest first. Space held by a
+// snapshot is not free yet, so a cleanup can show less than it deleted.
+func pastCleanups(path string, n int) []string {
+	var out []string
+	for _, c := range readCleanups(path, n) {
+		out = append(out, fmt.Sprintf("%s  freed %9s  %s free after", c.Time.Local().Format("2006-01-02 15:04"), human(max(c.After-c.Before, 0)), human(c.After)))
+	}
+	return out
+}
+
+type cleanup struct {
+	Time   time.Time `json:"time"`
+	Before int64     `json:"before"`
+	After  int64     `json:"after"`
+}
+
+// readCleanups returns the last n recorded cleanups, newest first.
+func readCleanups(path string, n int) []cleanup {
+	data, _ := os.ReadFile(path)
+	lines := nonEmptyLines(string(data))
+	var out []cleanup
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		var stamp string
+		var c cleanup
+		if _, err := fmt.Sscanf(lines[i], "%s %d %d", &stamp, &c.Before, &c.After); err != nil {
+			continue
+		}
+		var err error
+		if c.Time, err = time.Parse(time.RFC3339, stamp); err == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func nonEmptyLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {

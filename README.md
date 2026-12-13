@@ -225,16 +225,19 @@ that is the likely reason.
 
 ## Menu bar item
 
-Optional. A small item in the menu bar shows free space and the last cleanup,
-and opens the report, a preview, or a cleanup in a Terminal window.
+Optional. A small item in the menu bar shows free space and the last cleanup.
+"Open mac-pump" shows a window with the disk meter, free space over time, what
+the next cleanup would do, past cleanups and the largest folders. "Clean Now"
+runs a cleanup in the background.
 
 ```sh
 mac-pump bar install      # start it now and at every login
 mac-pump bar uninstall    # remove it
 ```
 
-It is a separate program, `mac-pump-bar`, that only reads two things (free space
-and the time of the last cleanup) and runs `mac-pump` for everything else.
+It is a separate program, `mac-pump-bar`, with no cleanup logic of its own: it
+draws what `mac-pump scan --json` reports and runs `mac-pump clean`. Only one
+copy runs at a time, and it restarts itself after an upgrade.
 
 ## Why did my free space not go up?
 

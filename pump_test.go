@@ -504,6 +504,7 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "") // keep state files inside the sandbox
 	old := time.Now().Add(-60 * 24 * time.Hour)
 	files := map[string]string{
 		"npm":        ".npm/_cacache/content/blob",
@@ -582,6 +583,58 @@ func TestBarPlistEscapesPaths(t *testing.T) {
 	if !strings.Contains(got, "<string>/a&amp;b/mac-pump-bar</string><string>/a&amp;b/mac-pump</string>") {
 		t.Errorf("paths not escaped or out of order:\n%s", got)
 	}
+}
+
+func TestScanJSONIsValidAndDeletesNothing(t *testing.T) {
+	e, files := sandbox(t, false)
+	recordCleanup(filepath.Join(e.home, ".config/mac-pump/cleanups"), time.Now(), 5*gb, 7*gb)
+	stdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	scanJSON(e)
+	w.Close()
+	os.Stdout = stdout
+	var got struct {
+		Total    int64
+		Plan     []planRow
+		Cleanups []cleanup
+	}
+	if err := json.NewDecoder(r).Decode(&got); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if got.Total <= 0 || len(got.Plan) == 0 || len(got.Cleanups) != 1 || got.Cleanups[0].After != 7*gb {
+		t.Errorf("report is missing data: %+v", got)
+	}
+	for k, p := range files {
+		if !exists(p) {
+			t.Errorf("scan --json deleted %s", k)
+		}
+	}
+}
+
+func TestCleanupHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "cleanups")
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.Local)
+	recordCleanup(path, at, 50*gb, 52*gb)
+	recordCleanup(path, at.Add(time.Hour), 52*gb, 51*gb) // free space fell meanwhile
+	os.WriteFile(path, append(mustRead(t, path), []byte("garbage line\n")...), 0o644)
+	got := pastCleanups(path, 8)
+	want := []string{
+		"2026-12-13 11:00  freed       0 B  51.0 GB free after",
+		"2026-12-13 10:00  freed    2.0 GB  52.0 GB free after",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("pastCleanups =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
