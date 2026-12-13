@@ -694,6 +694,54 @@ func TestAppPlistIsValidXML(t *testing.T) {
 	}
 }
 
+func TestMobileCleaners(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.low = true
+	files := map[string]string{}
+	for k, rel := range map[string]string{
+		"swiftpm": "Library/Caches/org.swift.swiftpm/repositories/x",
+		"studio":  "Library/Caches/Google/AndroidStudio2026.1/index/x",
+		"chrome":  "Library/Caches/Google/Chrome/x",
+		"pub":     ".pub-cache/hosted/pub.dev/pkg/x",
+		"pubBin":  ".pub-cache/bin/tool",
+		"archive": "Library/Developer/Xcode/Archives/2026/App.xcarchive/x",
+		"avd":     ".android/avd/Pixel.avd/x",
+	} {
+		files[k] = filepath.Join(e.home, rel)
+		os.MkdirAll(filepath.Dir(files[k]), 0o755)
+		os.WriteFile(files[k], []byte("x"), 0o644)
+	}
+	for _, name := range []string{"swiftpm", "android-studio"} {
+		e.cfg.LimitsGB[name] = 0 // no limit: always clean
+	}
+	cmdClean(e)
+	for _, k := range []string{"swiftpm", "studio", "pub"} {
+		if exists(files[k]) {
+			t.Errorf("%s should have been cleaned", k)
+		}
+	}
+	for _, k := range []string{"chrome", "pubBin", "archive", "avd"} {
+		if !exists(files[k]) {
+			t.Errorf("%s must survive a clean", k)
+		}
+	}
+}
+
+func TestPubCacheIsKeptForGlobalTools(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.low = true
+	pkg := filepath.Join(e.home, ".pub-cache/hosted/pub.dev/pkg/x")
+	tool := filepath.Join(e.home, ".pub-cache/global_packages/melos/pubspec.lock")
+	for _, p := range []string{pkg, tool} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	cmdClean(e)
+	if !exists(pkg) {
+		t.Error("packages that a globally activated tool runs from must stay")
+	}
+}
+
 func TestCleanupHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "cleanups")
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.Local)

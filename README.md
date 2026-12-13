@@ -98,6 +98,11 @@ Everything here can be rebuilt or downloaded again.
 | `poetry-envs` | Poetry virtualenvs with no package installed or updated for 30 days | Always |
 | `cargo` | Cargo registry and git checkouts | At 5 GB or more |
 | `cocoapods` | CocoaPods cache | At 2 GB or more |
+| `swiftpm` | Swift Package Manager cache | At 2 GB or more |
+| `xcode-previews` | SwiftUI preview simulators | At 2 GB or more |
+| `simulator-caches` | iOS simulator caches | At 2 GB or more |
+| `android-studio` | Android Studio caches and indexes | At 5 GB or more |
+| `konan` | Kotlin/Native compiler cache | At 2 GB or more |
 | `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
 | `xcode-derived` | Xcode DerivedData | Projects not built for 30 days |
 | `xcode-devices` | Xcode device support files | Versions unused for 90 days |
@@ -109,6 +114,7 @@ Everything here can be rebuilt or downloaded again.
 | `docker-unused` | Images unused for 14 days | Low disk only |
 | `go-modcache` | Go module cache | Low disk only |
 | `gradle` | Gradle caches | Low disk only |
+| `pub-cache` | Dart and Flutter packages; kept while globally activated tools use them | Low disk only |
 | `snapshots` | Time Machine local snapshots | Low disk only |
 | `worktrees` | Merged git worktrees | Opt-in, see below |
 
@@ -131,7 +137,8 @@ assuming the default location, so a relocated cache is still found.
 
 `mac-pump scan` also reports things that deserve a human decision and leaves
 them alone: a full Trash, installers older than 30 days in Downloads, data left
-in Application Support by apps that are no longer installed, old iOS
+in Application Support by apps that are no longer installed, large Xcode
+archives, Android emulators, SDK images and simulator runtimes, old iOS
 device backups, data from deleted user accounts, login items
 that point at a missing program, preference files that no longer parse, and
 swap usage.
@@ -232,6 +239,10 @@ the next cleanup would do, past cleanups and the largest folders, plus a Setting
 tab for the low-disk threshold and for turning cleaners on or off, and an About
 tab with the version. "Clean Now"
 runs a cleanup in the background.
+
+<p align="center">
+  <img src="docs/assets/app.png" alt="The MacPump window: disk meter, free space over four days, past cleanups and the next cleanup" width="620">
+</p>
 
 ```sh
 mac-pump app install      # start it now and at every login

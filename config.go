@@ -45,6 +45,7 @@ func defaultConfig() Config {
 		LowDiskGB: 40,
 		LimitsGB: map[string]int{
 			"go-build": 10, "npm": 5, "yarn": 5, "bun": 5, "cargo": 5, "pip": 2, "poetry": 2, "cocoapods": 2,
+			"swiftpm": 2, "xcode-previews": 2, "simulator-caches": 2, "android-studio": 5, "konan": 2,
 		},
 		Disable: []string{},
 		Watch:   []string{},

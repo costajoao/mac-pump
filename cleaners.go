@@ -148,6 +148,38 @@ func cleaners() []cleaner {
 			run:   func(e *env) { e.exec("pod", "cache", "clean", "--all") },
 		},
 		{
+			name: "swiftpm", about: "Swift Package Manager cache", action: "delete the cache",
+			paths: func(e *env) []string { return []string{filepath.Join(e.home, "Library/Caches/org.swift.swiftpm")} },
+			run:   removePaths,
+		},
+		{
+			name: "xcode-previews", about: "SwiftUI preview simulators", action: "delete them",
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.home, "Library/Developer/Xcode/UserData/Previews")}
+			},
+			run: removePaths,
+		},
+		{
+			name: "simulator-caches", about: "iOS simulator caches", action: "delete the caches",
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.home, "Library/Developer/CoreSimulator/Caches")}
+			},
+			run: removePaths,
+		},
+		{
+			name: "android-studio", about: "Android Studio caches and indexes", action: "delete the caches",
+			paths: func(e *env) []string {
+				found, _ := filepath.Glob(filepath.Join(e.home, "Library/Caches/Google/AndroidStudio*"))
+				return found
+			},
+			run: removePaths,
+		},
+		{
+			name: "konan", about: "Kotlin/Native compiler cache", action: "delete the cache",
+			paths: func(e *env) []string { return []string{filepath.Join(e.home, ".konan/cache")} },
+			run:   removePaths,
+		},
+		{
 			name: "homebrew", about: "Homebrew downloads", action: "brew cleanup, older than 7 days", need: "brew",
 			paths: func(e *env) []string {
 				return []string{e.ask(filepath.Join(e.home, "Library/Caches/Homebrew"), "brew", "--cache")}
@@ -235,6 +267,21 @@ func cleaners() []cleaner {
 				return []string{e.ask(filepath.Join(e.home, "go/pkg/mod"), "go", "env", "GOMODCACHE")}
 			},
 			run: func(e *env) { e.exec("go", "clean", "-modcache") },
+		},
+		{
+			name: "pub-cache", about: "Dart and Flutter package cache", action: "delete downloaded packages", lowOnly: true,
+			paths: func(e *env) []string {
+				base := envOr("PUB_CACHE", filepath.Join(e.home, ".pub-cache"))
+				return []string{filepath.Join(base, "hosted"), filepath.Join(base, "git")}
+			},
+			// Tools installed with `dart pub global activate` run straight from these packages.
+			hold: func(e *env) string {
+				if tools, _ := os.ReadDir(filepath.Join(envOr("PUB_CACHE", filepath.Join(e.home, ".pub-cache")), "global_packages")); len(tools) > 0 {
+					return "globally activated Dart tools depend on it"
+				}
+				return ""
+			},
+			run: removePaths,
 		},
 		{
 			name: "gradle", about: "Gradle caches", action: "delete the caches", lowOnly: true,

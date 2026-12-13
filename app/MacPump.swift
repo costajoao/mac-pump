@@ -65,6 +65,7 @@ final class Model: ObservableObject {
     let cli = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump"
     @Published var report: Report?
     @Published var settings: Settings?
+    @Published var tab = 0 // 0 is the overview
     @Published var loading = false
     @Published var cleaning = false
     @Published var problem: String?
@@ -165,10 +166,10 @@ struct Meter: View {
 struct MainView: View {
     @ObservedObject var model: Model
     var body: some View {
-        TabView {
-            ReportView(model: model).tabItem { Text("Overview") }
-            SettingsView(model: model).tabItem { Text("Settings") }
-            AboutView(model: model).tabItem { Text("About") }
+        TabView(selection: $model.tab) {
+            ReportView(model: model).tabItem { Text("Overview") }.tag(0)
+            SettingsView(model: model).tabItem { Text("Settings") }.tag(1)
+            AboutView(model: model).tabItem { Text("About") }.tag(2)
         }
         .padding(.top, 8)
         .frame(minWidth: 640, minHeight: 520)
@@ -492,6 +493,7 @@ final class Bar: NSObject, NSMenuDelegate {
                 if !loading, w.isVisible { w.orderFrontRegardless() }
             }
         }
+        if window?.isVisible != true { model.tab = 0 } // a reopened window starts on the overview
         model.reload()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
