@@ -168,7 +168,7 @@ struct MainView: View {
         TabView {
             ReportView(model: model).tabItem { Text("Overview") }
             SettingsView(model: model).tabItem { Text("Settings") }
-            AboutView(version: model.report?.version).tabItem { Text("About") }
+            AboutView(model: model).tabItem { Text("About") }
         }
         .padding(.top, 8)
         .frame(minWidth: 640, minHeight: 520)
@@ -176,18 +176,62 @@ struct MainView: View {
 }
 
 struct AboutView: View {
-    let version: String?
+    @ObservedObject var model: Model
+    let config = NSHomeDirectory() + "/.config/mac-pump/config.json"
+    let site = "https://github.com/costajoao/mac-pump"
+
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "internaldrive.fill").font(.system(size: 56)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text("MacPump").font(.system(size: 28, weight: .semibold, design: .rounded))
-            Text(version.map { "Version \($0)" } ?? "Version unknown").foregroundStyle(.secondary)
-            Text("Keeps a developer Mac from filling up.")
-            Link("github.com/costajoao/mac-pump", destination: URL(string: "https://github.com/costajoao/mac-pump")!)
-            Text("MIT license").font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 14) {
+                VStack(spacing: 8) {
+                    Image(systemName: "internaldrive.fill")
+                        .font(.system(size: 44, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 96, height: 96)
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(LinearGradient(colors: [.blue, .indigo], startPoint: .top, endPoint: .bottom)))
+                        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                        .accessibilityHidden(true)
+                    Text("MacPump").font(.system(size: 30, weight: .semibold, design: .rounded)).padding(.top, 6)
+                    Text(model.report.map { "Version \($0.version)" } ?? "Version unknown")
+                        .font(.callout).monospacedDigit()
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    Text("Keeps a developer Mac from filling up.").foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 22)
+
+                HStack(spacing: 10) {
+                    Link("GitHub", destination: URL(string: site)!)
+                    Link("Release Notes", destination: URL(string: site + "/releases")!)
+                    Link("Report an Issue", destination: URL(string: site + "/issues/new")!)
+                }
+                .buttonStyle(.bordered)
+
+                Card(title: "On this Mac") {
+                    fact("Command line", model.cli)
+                    Divider()
+                    HStack {
+                        fact("Settings file", config.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: config)])
+                        }
+                        .disabled(!FileManager.default.fileExists(atPath: config))
+                    }
+                    Divider()
+                    fact("License", "MIT, open source")
+                }
+            }
+            .padding(18)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    func fact(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
     }
 }
 
