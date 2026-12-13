@@ -95,6 +95,7 @@ Everything here can be rebuilt or downloaded again.
 | `bun` | Bun install cache | At 5 GB or more |
 | `pip` | pip cache | At 2 GB or more |
 | `poetry` | Poetry downloads (virtualenvs are kept) | At 2 GB or more |
+| `poetry-envs` | Poetry virtualenvs with no package installed or updated for 30 days | Always |
 | `cargo` | Cargo registry and git checkouts | At 5 GB or more |
 | `cocoapods` | CocoaPods cache | At 2 GB or more |
 | `homebrew` | Old Homebrew versions and downloads | Always: older than 7 days |
@@ -104,6 +105,7 @@ Everything here can be rebuilt or downloaded again.
 | `docker` | Untagged images, build cache older than 7 days | Always, if Docker is running |
 | `browser-clones` | App clones Chromium browsers leave after an unclean exit | Always: never one a running browser needs |
 | `gcloud-logs` | gcloud CLI logs, which are never rotated | Always: older than 30 days |
+| `mail-downloads` | Copies of attachments opened from Mail; the messages keep theirs | Always: older than 30 days |
 | `docker-unused` | Images unused for 14 days | Low disk only |
 | `go-modcache` | Go module cache | Low disk only |
 | `gradle` | Gradle caches | Low disk only |
@@ -128,7 +130,9 @@ assuming the default location, so a relocated cache is still found.
   junk; it holds your sessions and project memory.
 
 `mac-pump scan` also reports things that deserve a human decision and leaves
-them alone: old iOS device backups, data from deleted user accounts, login items
+them alone: a full Trash, installers older than 30 days in Downloads, data left
+in Application Support by apps that are no longer installed, old iOS
+device backups, data from deleted user accounts, login items
 that point at a missing program, preference files that no longer parse, and
 swap usage.
 

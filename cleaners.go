@@ -120,6 +120,21 @@ func cleaners() []cleaner {
 			run: removePaths,
 		},
 		{
+			name: "poetry-envs", about: "Poetry virtualenvs", action: "delete virtualenvs untouched for 30 days",
+			paths: func(e *env) []string { return []string{poetryEnvs(e)} },
+			hold: func(e *env) string {
+				if len(stalePoetryEnvs(e)) == 0 {
+					return "all changed in the last 30 days"
+				}
+				return ""
+			},
+			run: func(e *env) {
+				for _, d := range stalePoetryEnvs(e) {
+					e.remove(d)
+				}
+			},
+		},
+		{
 			name: "cargo", about: "Cargo registry and git checkouts", action: "delete downloaded crates", need: "cargo",
 			paths: func(e *env) []string {
 				base := envOr("CARGO_HOME", filepath.Join(e.home, ".cargo"))
@@ -194,6 +209,16 @@ func cleaners() []cleaner {
 			paths: func(e *env) []string { return []string{filepath.Join(e.home, ".config/gcloud/logs")} },
 			run: func(e *env) {
 				e.removeFiles(olderThan(filepath.Join(e.home, ".config/gcloud/logs"), 30*24*time.Hour), "log files older than 30 days")
+			},
+		},
+		{
+			name: "mail-downloads", about: "Attachments opened from Mail", action: "delete copies older than 30 days",
+			paths: func(e *env) []string {
+				return []string{filepath.Join(e.home, "Library/Containers/com.apple.mail/Data/Library/Mail Downloads")}
+			},
+			run: func(e *env) {
+				// copies only: the message in Mail keeps the attachment
+				e.removeFiles(olderThan(e.current.paths(e)[0], 30*24*time.Hour), "attachment copies older than 30 days")
 			},
 		},
 		{
@@ -359,6 +384,26 @@ func stalePnpmStores(e *env) []string {
 	for _, store := range oldPnpmStores(e) {
 		if time.Since(newestChange(store, 2)) > 90*24*time.Hour {
 			stale = append(stale, store)
+		}
+	}
+	return stale
+}
+
+func poetryEnvs(e *env) string {
+	return filepath.Join(e.ask(filepath.Join(e.home, "Library/Caches/pypoetry"), "poetry", "config", "cache-dir"), "virtualenvs")
+}
+
+// stalePoetryEnvs lists virtualenvs with no package installed or updated for
+// 30 days. `poetry install` in the project rebuilds one.
+// shortcut: nothing records when a virtualenv last ran, so one in daily use
+// with frozen dependencies counts as stale; upgrade if Poetry starts recording use.
+func stalePoetryEnvs(e *env) []string {
+	var stale []string
+	entries, _ := os.ReadDir(poetryEnvs(e))
+	for _, d := range entries {
+		// depth 3 reaches lib/pythonX.Y/site-packages, which changes on every install
+		if p := filepath.Join(poetryEnvs(e), d.Name()); d.IsDir() && time.Since(newestChange(p, 3)) > 30*24*time.Hour {
+			stale = append(stale, p)
 		}
 	}
 	return stale

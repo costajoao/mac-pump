@@ -512,6 +512,13 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		"newLog":     ".config/gcloud/logs/2026/new.log",
 		"oldBuild":   "Library/Developer/Xcode/DerivedData/Old-abc/info.plist",
 		"freshBuild": "Library/Developer/Xcode/DerivedData/Fresh-def/info.plist",
+		"oldEnv":     "Library/Caches/pypoetry/virtualenvs/old-abc-py3.12/pyvenv.cfg",
+		"freshEnv":   "Library/Caches/pypoetry/virtualenvs/fresh-def-py3.12/pyvenv.cfg",
+		"liveEnv":    "Library/Caches/pypoetry/virtualenvs/live-ghi-py3.12/lib/python3.12/site-packages/pkg.py",
+		"oldCopy":    "Library/Containers/com.apple.mail/Data/Library/Mail Downloads/A1/old.pdf",
+		"newCopy":    "Library/Containers/com.apple.mail/Data/Library/Mail Downloads/B2/new.pdf",
+		"oldDmg":     "Downloads/Installer.DMG",
+		"newPkg":     "Downloads/fresh.pkg",
 		"document":   "Documents/thesis.txt",
 	}
 	for k, rel := range files {
@@ -524,13 +531,50 @@ func sandbox(t *testing.T, dry bool) (*env, map[string]string) {
 		}
 		files[k] = p
 	}
-	for _, k := range []string{"oldLog", "oldBuild"} {
+	for _, k := range []string{"oldLog", "oldBuild", "oldEnv", "oldCopy", "oldDmg"} {
 		os.Chtimes(files[k], old, old)
 		os.Chtimes(filepath.Dir(files[k]), old, old)
 	}
+	// created long ago, but a package was installed today
+	os.Chtimes(filepath.Join(home, "Library/Caches/pypoetry/virtualenvs/live-ghi-py3.12"), old, old)
 	cfg := defaultConfig()
 	cfg.LimitsGB["npm"] = 0 // no limit: always clean
 	return &env{ctx: context.Background(), cfg: cfg, home: home, dry: dry}, files
+}
+
+func TestOldInstallersAreCountedNotDeleted(t *testing.T) {
+	e, _ := sandbox(t, false)
+	if n, size := oldInstallers(filepath.Join(e.home, "Downloads")); n != 1 || size != 1 {
+		t.Errorf("oldInstallers = %d files, %d bytes; want 1 file of 1 byte", n, size)
+	}
+}
+
+func TestLeftoversNeedAGoneVendorAndOldData(t *testing.T) {
+	home := t.TempDir()
+	old := time.Now().Add(-365 * 24 * time.Hour)
+	for _, name := range []string{"com.gone.App", "com.kept.Helper", "com.fresh.App", "com.apple.thing", "Plain Name", "com.tiny.App"} {
+		p := filepath.Join(home, "Library/Application Support", name)
+		os.MkdirAll(p, 0o755)
+		size := 6_000_000
+		if name == "com.tiny.App" {
+			size = 1
+		}
+		os.WriteFile(filepath.Join(p, "data"), make([]byte, size), 0o644)
+		if name != "com.fresh.App" {
+			os.Chtimes(p, old, old)
+		}
+	}
+	installed := make([]string, 30)
+	for i := range installed {
+		installed[i] = fmt.Sprintf("com.kept.App%d", i)
+	}
+	got := leftovers(home, installed)
+	if len(got) != 1 || filepath.Base(got[0]) != "com.gone.App" {
+		t.Errorf("leftovers = %v, want only com.gone.App", got)
+	}
+	if got := leftovers(home, installed[:5]); got != nil {
+		t.Errorf("with too few apps known, leftovers = %v, want none", got)
+	}
 }
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
@@ -548,12 +592,12 @@ func TestCleanDryRunDeletesNothing(t *testing.T) {
 func TestCleanDeletesOnlyWhatIsStale(t *testing.T) {
 	e, files := sandbox(t, false)
 	cmdClean(e)
-	for _, k := range []string{"npm", "oldLog", "oldBuild"} {
+	for _, k := range []string{"npm", "oldLog", "oldBuild", "oldEnv", "oldCopy"} {
 		if exists(files[k]) {
 			t.Errorf("%s should have been cleaned: %s", k, files[k])
 		}
 	}
-	for _, k := range []string{"npmOther", "newLog", "freshBuild", "document"} {
+	for _, k := range []string{"npmOther", "newLog", "freshBuild", "freshEnv", "liveEnv", "newCopy", "oldDmg", "newPkg", "document"} {
 		if !exists(files[k]) {
 			t.Errorf("%s must survive a clean: %s", k, files[k])
 		}
