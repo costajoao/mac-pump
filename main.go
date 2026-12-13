@@ -22,7 +22,8 @@ const usage = `mac-pump keeps a developer Mac from filling up.
 Usage:
   mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
       --deep                   also rank every folder in your home (a couple of minutes)
-      --json                   the same report as JSON, for other programs
+      --json [--quick]         the same report as JSON, for other programs;
+                               --quick leaves out what needs measuring
   mac-pump clean [flags]       remove regenerable data
       --dry-run                print what would happen, change nothing
       --aggressive             also run the low-disk cleaners now
@@ -66,9 +67,10 @@ func main() {
 		fs := flag.NewFlagSet("scan", flag.ExitOnError)
 		deep := fs.Bool("deep", false, "also rank every folder in your home")
 		asJSON := fs.Bool("json", false, "print the report as JSON, for other programs")
+		quick := fs.Bool("quick", false, "with --json: only what needs no measuring")
 		_ = fs.Parse(args)
 		if *asJSON {
-			scanJSON(newEnv(home, false, false))
+			scanJSON(newEnv(home, false, false), *quick)
 			return
 		}
 		cmdScan(newEnv(home, false, false), *deep)

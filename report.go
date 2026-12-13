@@ -57,8 +57,8 @@ type daySample struct {
 
 // scanJSON prints what `scan` knows as one JSON object, for the menu bar item.
 // Sizes are bytes. Fields are only ever added, never renamed.
-func scanJSON(e *env) {
-	all, watch, sizes := measure(e)
+// quick leaves out everything that needs measuring, so it answers at once.
+func scanJSON(e *env, quick bool) {
 	state := filepath.Dir(configPath(e.home))
 	free, total := diskSpace()
 	recordFree(filepath.Join(state, "history"), time.Now(), free)
@@ -73,7 +73,8 @@ func scanJSON(e *env) {
 		Consumers []sized     `json:"consumers"`
 		Cleanups  []cleanup   `json:"cleanups"`
 		Findings  []string    `json:"findings"`
-	}{Version: version, Free: free, Total: total, Low: int64(e.cfg.LowDiskGB) * gb}
+		Partial   bool        `json:"partial"`
+	}{Version: version, Free: free, Total: total, Low: int64(e.cfg.LowDiskGB) * gb, Partial: quick}
 
 	data, _ := os.ReadFile(filepath.Join(state, "history"))
 	for _, l := range nonEmptyLines(string(data)) {
@@ -82,16 +83,19 @@ func scanJSON(e *env) {
 			out.History = append(out.History, s)
 		}
 	}
-	out.Plan, _ = planRows(e, all, sizes)
-	sort.Slice(watch, func(i, j int) bool { return sizes[watch[i]] > sizes[watch[j]] })
-	for i, p := range watch {
-		if i == 10 || sizes[p] < gb {
-			break
-		}
-		out.Consumers = append(out.Consumers, sized{tilde(e.home, p), sizes[p]})
-	}
 	out.Cleanups = readCleanups(filepath.Join(state, "cleanups"), 30)
-	out.Findings = findings(e.home)
+	if !quick {
+		all, watch, sizes := measure(e)
+		out.Plan, _ = planRows(e, all, sizes)
+		sort.Slice(watch, func(i, j int) bool { return sizes[watch[i]] > sizes[watch[j]] })
+		for i, p := range watch {
+			if i == 10 || sizes[p] < gb {
+				break
+			}
+			out.Consumers = append(out.Consumers, sized{tilde(e.home, p), sizes[p]})
+		}
+		out.Findings = findings(e.home)
+	}
 
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

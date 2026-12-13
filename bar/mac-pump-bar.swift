@@ -28,6 +28,7 @@ struct Report: Decodable {
     let free: Int64, total: Int64, low: Int64
     // Go writes an empty list as null.
     let history: [Day]?, plan: [Row]?, consumers: [Sized]?, cleanups: [Cleanup]?, findings: [String]?
+    let partial: Bool? // true when nothing was measured: no plan, folders or findings
 }
 
 func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
@@ -41,20 +42,31 @@ final class Model: ObservableObject {
     @Published var cleaning = false
     @Published var problem: String?
 
+    // Measuring takes a minute or two, so what is already known is shown first
+    // and the measured parts fill in behind it. A report from before stays up meanwhile.
     func reload() {
         if loading { return }
         loading = true
+        if report == nil {
+            run(["scan", "--json", "--quick"]) { out, _ in
+                if self.report == nil { self.report = self.decode(out) }
+            }
+        }
         run(["scan", "--json"]) { out, _ in
             self.loading = false
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            if let report = try? decoder.decode(Report.self, from: out) {
+            if let report = self.decode(out) {
                 self.report = report
                 self.problem = nil
             } else {
                 self.problem = "mac-pump did not return a report. Run `mac-pump scan` in a terminal to see why."
             }
         }
+    }
+
+    private func decode(_ data: Data) -> Report? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(Report.self, from: data)
     }
 
     func clean() {
@@ -129,14 +141,17 @@ struct ReportView: View {
                 if let r = model.report {
                     disk(r)
                     if let history = r.history, history.count > 1 { timeline(history, low: r.low) }
-                    plan(r.plan ?? [])
                     cleanups(r.cleanups ?? [])
-                    consumers(r.consumers ?? [])
-                    if let findings = r.findings, !findings.isEmpty { worthALook(findings) }
+                    if r.partial == true {
+                        Card(title: "Next cleanup") {
+                            HStack { ProgressView().controlSize(.small); Text("Measuring folders…").foregroundStyle(.secondary) }
+                        }
+                    } else {
+                        plan(r.plan ?? [])
+                        consumers(r.consumers ?? [])
+                        if let findings = r.findings, !findings.isEmpty { worthALook(findings) }
+                    }
                     Text("mac-pump \(r.version)").font(.caption).foregroundStyle(.secondary)
-                } else if model.problem == nil {
-                    HStack { ProgressView().controlSize(.small); Text("Measuring your disk…") }
-                        .frame(maxWidth: .infinity, minHeight: 300)
                 }
             }
             .padding(18)
@@ -257,7 +272,7 @@ final class Bar: NSObject, NSMenuDelegate {
     override init() {
         super.init()
         // A template image: macOS draws it black or white to suit the menu bar.
-        item.button?.image = NSImage(systemSymbolName: "internaldrive", accessibilityDescription: "mac-pump")
+        item.button?.image = NSImage(systemSymbolName: "internaldrive.fill", accessibilityDescription: "mac-pump")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu

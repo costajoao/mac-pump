@@ -591,7 +591,7 @@ func TestScanJSONIsValidAndDeletesNothing(t *testing.T) {
 	stdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	scanJSON(e)
+	scanJSON(e, false)
 	w.Close()
 	os.Stdout = stdout
 	var got struct {
