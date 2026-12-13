@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const usage = `mac-pump keeps a developer Mac from filling up.
+const usage = `MacPump keeps a developer Mac from filling up.
 
 Usage:
   mac-pump [scan]              report disk usage and what a cleanup would do (read-only)
@@ -29,6 +29,8 @@ Usage:
       --aggressive             also run the low-disk cleaners now
       --scheduled              for the hourly service: run only when a run is due
   mac-pump config [init]       show the effective config, or write a default file
+  mac-pump config set <key> <value>
+                               change low_disk_gb, worktrees.enabled or disable.<cleaner>
   mac-pump bar install | uninstall
                                optional menu bar item: free space, report, preview, clean now
   mac-pump system <command>    optional root helper for system-level leftovers
@@ -101,6 +103,15 @@ func main() {
 			fail(err)
 		}
 	case "config":
+		if len(args) > 0 && args[0] == "set" {
+			if len(args) != 3 {
+				fail(fmt.Errorf("usage: mac-pump config set <key> <value>"))
+			}
+			if err := setConfig(configPath(home), args[1], args[2]); err != nil {
+				fail(err)
+			}
+			return
+		}
 		cmdConfig(home, len(args) > 0 && args[0] == "init")
 	default:
 		fmt.Fprint(os.Stderr, usage)
@@ -154,7 +165,7 @@ func cmdScan(e *env, deep bool) {
 	all, watch, sizes := measure(e)
 
 	free, total := diskSpace()
-	fmt.Printf("%s %s\n\n", bold("mac-pump"), version)
+	fmt.Printf("%s %s\n\n", bold("MacPump"), version)
 	tint, lowBytes := green, int64(e.cfg.LowDiskGB)*gb
 	if free < lowBytes {
 		tint = red
@@ -277,7 +288,7 @@ func cmdClean(e *env) {
 	if e.dry {
 		mode = " (dry run)"
 	}
-	logf("mac-pump %s: %s free%s", version, human(before), mode)
+	logf("MacPump %s: %s free%s", version, human(before), mode)
 	if e.low {
 		logf("low disk: aggressive cleaners enabled")
 	}

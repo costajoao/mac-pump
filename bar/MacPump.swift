@@ -3,6 +3,7 @@
 // reports and runs `mac-pump clean`. The mac-pump binary is argument 1.
 import AppKit
 import Charts
+import Combine
 import SwiftUI
 
 // MARK: - What `mac-pump scan --json` prints. Sizes are bytes.
@@ -29,6 +30,26 @@ struct Report: Decodable {
     // Go writes an empty list as null.
     let history: [Day]?, plan: [Row]?, consumers: [Sized]?, cleanups: [Cleanup]?, findings: [String]?
     let partial: Bool? // true when nothing was measured: no plan, folders or findings
+    let settings: Settings?
+}
+
+// What `mac-pump config set` can change.
+struct Settings: Decodable {
+    struct Cleaner: Decodable, Identifiable {
+        let name: String, about: String, enabled: Bool
+        var id: String { name }
+    }
+    let lowDiskGB: Int, worktrees: Bool
+    let cleaners: [Cleaner]?
+    enum CodingKeys: String, CodingKey {
+        case lowDiskGB = "low_disk_gb", worktrees, cleaners
+    }
+}
+
+func decodeReport(_ data: Data) -> Report? {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return try? decoder.decode(Report.self, from: data)
 }
 
 func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
@@ -38,6 +59,7 @@ func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, c
 final class Model: ObservableObject {
     let cli = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump"
     @Published var report: Report?
+    @Published var settings: Settings?
     @Published var loading = false
     @Published var cleaning = false
     @Published var problem: String?
@@ -49,24 +71,30 @@ final class Model: ObservableObject {
         loading = true
         if report == nil {
             run(["scan", "--json", "--quick"]) { out, _ in
-                if self.report == nil { self.report = self.decode(out) }
+                if self.report == nil { self.report = decodeReport(out) }
+                if self.settings == nil { self.settings = self.report?.settings }
             }
         }
         run(["scan", "--json"]) { out, _ in
             self.loading = false
-            if let report = self.decode(out) {
+            if let report = decodeReport(out) {
                 self.report = report
+                self.settings = report.settings
                 self.problem = nil
             } else {
-                self.problem = "mac-pump did not return a report. Run `mac-pump scan` in a terminal to see why."
+                self.problem = "MacPump could not read the report. Run `mac-pump scan` in a terminal to see why."
             }
         }
     }
 
-    private func decode(_ data: Data) -> Report? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(Report.self, from: data)
+    // Changes one setting through the CLI, which validates it, then reads the settings back.
+    func set(_ key: String, _ value: String) {
+        run(["config", "set", key, value]) { _, status in
+            self.problem = status == 0 ? nil : "Could not change \(key). Run `mac-pump config` in a terminal to check the config file."
+            self.run(["scan", "--json", "--quick"]) { out, _ in
+                if let settings = decodeReport(out)?.settings { self.settings = settings }
+            }
+        }
     }
 
     func clean() {
@@ -129,6 +157,56 @@ struct Meter: View {
     }
 }
 
+struct MainView: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        TabView {
+            ReportView(model: model).tabItem { Text("Overview") }
+            SettingsView(model: model).tabItem { Text("Settings") }
+        }
+        .padding(.top, 8)
+        .frame(minWidth: 640, minHeight: 520)
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        if let s = model.settings {
+            Form {
+                if let problem = model.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Section("Disk") {
+                    Stepper("Run the low-disk cleaners under \(s.lowDiskGB) GB free",
+                            value: Binding(get: { s.lowDiskGB }, set: { model.set("low_disk_gb", String($0)) }),
+                            in: 5...500, step: 5)
+                }
+                Section {
+                    Toggle("Remove merged, clean, idle git worktrees",
+                           isOn: Binding(get: { s.worktrees }, set: { model.set("worktrees.enabled", String($0)) }))
+                } header: {
+                    Text("Git")
+                } footer: {
+                    Text("The folders to search are set as worktrees.roots in ~/.config/mac-pump/config.json.")
+                }
+                Section("Cleaners") {
+                    ForEach(s.cleaners ?? []) { c in
+                        Toggle(isOn: Binding(get: { c.enabled }, set: { model.set("disable." + c.name, String(!$0)) })) {
+                            Text(c.about)
+                            Text(c.name).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
 struct ReportView: View {
     @ObservedObject var model: Model
 
@@ -151,12 +229,11 @@ struct ReportView: View {
                         consumers(r.consumers ?? [])
                         if let findings = r.findings, !findings.isEmpty { worthALook(findings) }
                     }
-                    Text("mac-pump \(r.version)").font(.caption).foregroundStyle(.secondary)
+                    Text("MacPump \(r.version)").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(18)
         }
-        .frame(minWidth: 640, minHeight: 520)
     }
 
     func disk(_ r: Report) -> some View {
@@ -268,11 +345,12 @@ final class Bar: NSObject, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let launched = Bar.binary()
     var window: NSWindow?
+    var measuring: AnyCancellable?
 
     override init() {
         super.init()
         // A template image: macOS draws it black or white to suit the menu bar.
-        item.button?.image = NSImage(systemSymbolName: "internaldrive.fill", accessibilityDescription: "mac-pump")
+        item.button?.image = NSImage(systemSymbolName: "internaldrive.fill", accessibilityDescription: "MacPump")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -294,7 +372,7 @@ final class Bar: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: freeSpace(), action: nil, keyEquivalent: "")
         menu.addItem(withTitle: lastCleanup(), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Open mac-pump", action: #selector(open), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open MacPump", action: #selector(open), keyEquivalent: "").target = self
         if model.cleaning {
             menu.addItem(withTitle: "Cleaning…", action: nil, keyEquivalent: "")
         } else {
@@ -326,12 +404,19 @@ final class Bar: NSObject, NSMenuDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 760),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-            w.title = "mac-pump"
+            w.title = "MacPump"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: ReportView(model: model))
+            w.contentViewController = NSHostingController(rootView: MainView(model: model))
             w.setContentSize(NSSize(width: 720, height: 760))
             w.center()
             window = w
+            // macOS permission prompts during measuring push the window behind other apps,
+            // so it floats while measuring and comes back to the front when that ends.
+            measuring = model.$loading.sink { [weak self] loading in
+                guard let w = self?.window else { return }
+                w.level = loading ? .floating : .normal
+                if !loading, w.isVisible { w.orderFrontRegardless() }
+            }
         }
         model.reload()
         NSApp.activate(ignoringOtherApps: true)
@@ -339,9 +424,26 @@ final class Bar: NSObject, NSMenuDelegate {
     }
 }
 
+// Self-check for CI: `MacPump --check <mac-pump>` exits 0 when the report that mac-pump
+// prints decodes here, so the two programs cannot drift apart unnoticed.
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check" {
+    let process = Process()
+    let pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+    process.arguments = ["scan", "--json", "--quick"]
+    process.standardOutput = pipe
+    var ok = false
+    if (try? process.run()) != nil {
+        let report = decodeReport(pipe.fileHandleForReading.readDataToEndOfFile())
+        ok = report?.partial == true && !(report?.settings?.cleaners ?? []).isEmpty
+    }
+    print(ok ? "ok: the report decodes" : "FAILED: the report does not decode")
+    exit(ok ? 0 : 1)
+}
+
 // One icon only: a new copy asks any older one to quit. A clean quit is not restarted by launchd.
 for other in NSWorkspace.shared.runningApplications
-where other.processIdentifier != getpid() && other.executableURL?.lastPathComponent == "mac-pump-bar" {
+where other.processIdentifier != getpid() && ["MacPump", "mac-pump-bar"].contains(other.executableURL?.lastPathComponent ?? "") { // the second is the name before 0.7
     other.terminate()
 }
 

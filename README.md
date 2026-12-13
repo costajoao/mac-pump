@@ -1,4 +1,4 @@
-<h1 align="center">mac-pump</h1>
+<h1 align="center">MacPump</h1>
 
 <p align="center">
   <strong>Keeps a developer Mac from filling up.</strong><br>
@@ -143,6 +143,7 @@ mac-pump works without a config file. To change the defaults:
 ```sh
 mac-pump config init    # writes ~/.config/mac-pump/config.json
 mac-pump config         # shows the effective configuration
+mac-pump config set low_disk_gb 30        # or worktrees.enabled, disable.<cleaner>
 ```
 
 ```json
@@ -227,7 +228,8 @@ that is the likely reason.
 
 Optional. A small item in the menu bar shows free space and the last cleanup.
 "Open mac-pump" shows a window with the disk meter, free space over time, what
-the next cleanup would do, past cleanups and the largest folders. "Clean Now"
+the next cleanup would do, past cleanups and the largest folders, plus a Settings
+tab for the low-disk threshold and for turning cleaners on or off. "Clean Now"
 runs a cleanup in the background.
 
 ```sh
@@ -235,7 +237,7 @@ mac-pump bar install      # start it now and at every login
 mac-pump bar uninstall    # remove it
 ```
 
-It is a separate program, `mac-pump-bar`, with no cleanup logic of its own: it
+It is a separate program, `MacPump.app`, with no cleanup logic of its own: it
 draws what `mac-pump scan --json` reports and runs `mac-pump clean`. Only one
 copy runs at a time, and it restarts itself after an upgrade.
 

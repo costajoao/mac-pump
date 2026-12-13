@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -85,6 +87,49 @@ func loadConfig(path string) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// setConfig changes one setting and writes the whole effective config back.
+// Keys: low_disk_gb <1-1000>, worktrees.enabled <true|false>,
+// disable.<cleaner> <true|false>.
+func setConfig(path, key, value string) error {
+	cfg, err := loadConfig(path)
+	if err != nil {
+		return err
+	}
+	flag, flagErr := strconv.ParseBool(value)
+	switch name, isCleaner := strings.CutPrefix(key, "disable."); {
+	case key == "low_disk_gb":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 1000 {
+			return fmt.Errorf("low_disk_gb must be a number from 1 to 1000, got %q", value)
+		}
+		cfg.LowDiskGB = n
+	case flagErr != nil:
+		return fmt.Errorf("%s must be true or false, got %q", key, value)
+	case key == "worktrees.enabled":
+		cfg.Worktrees.Enabled = flag
+	case isCleaner && knownCleaner(name):
+		cfg.Disable = slices.DeleteFunc(cfg.Disable, func(d string) bool { return d == name })
+		if flag {
+			cfg.Disable = append(cfg.Disable, name)
+		}
+	default:
+		return fmt.Errorf("unknown setting %q", key)
+	}
+	data, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	// Written beside the file and renamed, so a crash never leaves half a config.
+	if err := os.WriteFile(path+".new", append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+
+func knownCleaner(name string) bool {
+	return slices.ContainsFunc(cleaners(), func(c cleaner) bool { return c.name == name })
 }
 
 func expand(home, p string) string {

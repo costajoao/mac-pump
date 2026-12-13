@@ -612,6 +612,88 @@ func TestScanJSONIsValidAndDeletesNothing(t *testing.T) {
 	}
 }
 
+func TestSetConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mac-pump", "config.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(`{"watch": ["~/keep-me"], "disable": ["uv"]}`), 0o644)
+	for _, kv := range [][2]string{
+		{"low_disk_gb", "25"}, {"worktrees.enabled", "true"},
+		{"disable.npm", "true"}, {"disable.npm", "true"}, {"disable.uv", "false"},
+	} {
+		if err := setConfig(path, kv[0], kv[1]); err != nil {
+			t.Fatalf("set %s=%s: %v", kv[0], kv[1], err)
+		}
+	}
+	cfg, err := loadConfig(path)
+	if err != nil {
+		t.Fatalf("the written file must load: %v", err)
+	}
+	if cfg.LowDiskGB != 25 || !cfg.Worktrees.Enabled || strings.Join(cfg.Disable, ",") != "npm" {
+		t.Errorf("settings not applied: %+v", cfg)
+	}
+	if len(cfg.Watch) != 1 || cfg.Watch[0] != "~/keep-me" {
+		t.Errorf("other settings must survive, watch = %v", cfg.Watch)
+	}
+	before := mustRead(t, path)
+	for _, kv := range [][2]string{
+		{"low_disk_gb", "0"}, {"low_disk_gb", "lots"}, {"worktrees.enabled", "maybe"},
+		{"disable.no-such-cleaner", "true"}, {"worktrees.roots", "true"}, {"", "true"},
+	} {
+		if err := setConfig(path, kv[0], kv[1]); err == nil {
+			t.Errorf("set %q=%q should be refused", kv[0], kv[1])
+		}
+	}
+	if string(mustRead(t, path)) != string(before) {
+		t.Error("a refused change must not touch the file")
+	}
+}
+
+func TestSetConfigRefusesABrokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(path, []byte(`{"low_disk_gbb": 1}`), 0o644)
+	if err := setConfig(path, "low_disk_gb", "30"); err == nil {
+		t.Error("a config with an unknown key must not be overwritten")
+	}
+}
+
+func TestQuickReportHasSettingsAndMeasuresNothing(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.cfg.Disable = []string{"npm"}
+	stdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	scanJSON(e, true)
+	w.Close()
+	os.Stdout = stdout
+	var got struct {
+		Partial  bool
+		Plan     []planRow
+		Settings settings
+	}
+	if err := json.NewDecoder(r).Decode(&got); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if !got.Partial || got.Plan != nil {
+		t.Errorf("a quick report must be partial with no plan: %+v", got)
+	}
+	if got.Settings.LowDiskGB != 40 || len(got.Settings.Cleaners) != len(cleaners()) {
+		t.Errorf("settings missing: %+v", got.Settings)
+	}
+	for _, c := range got.Settings.Cleaners {
+		if c.Enabled == (c.Name == "npm") {
+			t.Errorf("cleaner %s enabled = %v", c.Name, c.Enabled)
+		}
+	}
+}
+
+func TestBarPlistIsValidXML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bar.plist")
+	os.WriteFile(path, []byte(barPlist("/a <b>/MacPump", "/x&y/mac-pump")), 0o644)
+	if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+		t.Errorf("plutil rejects the plist: %s", out)
+	}
+}
+
 func TestCleanupHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "cleanups")
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.Local)

@@ -9,7 +9,10 @@ import (
 	"strconv"
 )
 
-const barLabel = "com.github.costajoao.mac-pump.bar"
+const (
+	barLabel = "com.github.costajoao.mac-pump.bar"
+	barApp   = "MacPump.app/Contents/MacOS/MacPump"
+)
 
 func barPlistPath(home string) string {
 	return filepath.Join(home, "Library/LaunchAgents", barLabel+".plist")
@@ -46,9 +49,13 @@ func cmdBar(home string, args []string) error {
 		if err != nil {
 			return err
 		}
-		bar := filepath.Join(filepath.Dir(cli), "mac-pump-bar")
+		// Homebrew keeps the app under opt/, a path that survives upgrades; a local build sits beside the binary.
+		bar := filepath.Join(filepath.Dir(cli), "../opt/mac-pump", barApp)
 		if missing(bar) {
-			return fmt.Errorf("%s not found; build it with: swiftc -O bar/mac-pump-bar.swift -o %s", bar, bar)
+			bar = filepath.Join(filepath.Dir(cli), barApp)
+		}
+		if missing(bar) {
+			return fmt.Errorf("MacPump.app not found; build it with: bar/build.sh %s", filepath.Dir(cli))
 		}
 		if err := os.MkdirAll(filepath.Dir(barPlistPath(home)), 0o755); err != nil {
 			return err
