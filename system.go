@@ -349,6 +349,10 @@ func systemUninstall() error {
 }
 
 func systemStatus() {
+	if missing(helperPath) && !missing(oldHelperPath) && !missing(daemonPlist) {
+		fmt.Println("System helper: installed by an older version. Run sudo mac-pump system install to update it.")
+		return
+	}
 	if missing(helperPath) || missing(daemonPlist) {
 		fmt.Println("System helper: not installed (sudo mac-pump system install)")
 		return
