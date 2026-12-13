@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	appLabel = "com.github.costajoao.mac-pump.app"
-	oldLabel = "com.github.costajoao.mac-pump.bar" // the name before 0.7, removed on install and uninstall
-	appExec  = "MacPump.app/Contents/MacOS/MacPump"
+	appLabel   = "com.github.costajoao.mac-pump.app"
+	oldLabel   = "com.github.costajoao.mac-pump.bar" // the name before 0.7, removed on install and uninstall
+	lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	appExec    = "MacPump.app/Contents/MacOS/MacPump"
 )
 
 func appPlistPath(home, label string) string {
@@ -26,6 +27,7 @@ func appPlist(exe, cli string) string {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>%s</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>%s</string></array>
   <key>ProgramArguments</key>
   <array><string>%s</string><string>%s</string></array>
   <key>RunAtLoad</key><true/>
@@ -34,7 +36,7 @@ func appPlist(exe, cli string) string {
   <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
-`, appLabel, html.EscapeString(exe), html.EscapeString(cli))
+`, appLabel, appLabel, html.EscapeString(exe), html.EscapeString(cli))
 }
 
 func cmdApp(home string, args []string) error {
@@ -62,6 +64,8 @@ func cmdApp(home string, args []string) error {
 		if missing(exe) {
 			return fmt.Errorf("MacPump.app not found; build it with: app/build.sh %s", filepath.Dir(cli))
 		}
+		// Tell macOS about the bundle, so the login item is listed with its name and icon.
+		_ = exec.Command(lsregister, "-f", filepath.Clean(filepath.Join(filepath.Dir(exe), "../.."))).Run()
 		if err := os.MkdirAll(filepath.Dir(appPlistPath(home, appLabel)), 0o755); err != nil {
 			return err
 		}

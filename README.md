@@ -253,6 +253,22 @@ It is a separate program, `MacPump.app`, with no cleanup logic of its own: it
 draws what `mac-pump scan --json` reports and runs `mac-pump clean`. Only one
 copy runs at a time, and it restarts itself after an upgrade.
 
+## Updates
+
+MacPump looks for a new release once a day, during the scheduled cleanup, and the
+app looks a few times a day. A new version is always announced: in `mac-pump scan`,
+in the app, and as a notification. Nothing is installed unless you ask:
+
+```sh
+mac-pump update                        # install the newest version now (Homebrew)
+mac-pump update --check                # only look
+mac-pump config set auto_update true   # install new versions by themselves
+```
+
+The check asks GitHub for the latest release tag and sends nothing about you.
+The root helper is never updated automatically: run `sudo mac-pump system install`
+after an upgrade.
+
 ## Why did my free space not go up?
 
 Time Machine takes a local snapshot every hour and keeps it for a day. A

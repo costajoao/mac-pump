@@ -5,6 +5,7 @@ import AppKit
 import Charts
 import Combine
 import SwiftUI
+import UserNotifications
 
 // MARK: - What `mac-pump scan --json` prints. Sizes are bytes.
 
@@ -31,6 +32,12 @@ struct Report: Decodable {
     let history: [Day]?, plan: [Row]?, consumers: [Sized]?, cleanups: [Cleanup]?, findings: [String]?
     let partial: Bool? // true when nothing was measured: no plan, folders or findings
     let settings: Settings?
+    let updateAvailable: String? // a newer version, or empty
+
+    enum CodingKeys: String, CodingKey {
+        case version, free, total, low, history, plan, consumers, cleanups, findings, partial, settings
+        case updateAvailable = "update_available"
+    }
 }
 
 // What `mac-pump config set` can change.
@@ -40,9 +47,11 @@ struct Settings: Decodable {
         var id: String { name }
     }
     let lowDiskGB: Int, worktrees: Bool
+    let autoUpdate: Bool?
     let cleaners: [Cleaner]?
     enum CodingKeys: String, CodingKey {
         case lowDiskGB = "low_disk_gb", worktrees, cleaners
+        case autoUpdate = "auto_update"
     }
 }
 
@@ -66,6 +75,45 @@ final class Model: ObservableObject {
     @Published var report: Report?
     @Published var settings: Settings?
     @Published var tab = 0 // 0 is the overview
+    @Published var update = "" // a newer version that can be installed, or empty
+    @Published var updating = false
+    var afterUpdate: () -> Void = {}
+
+    // Looks for a new release (the CLI does the network call), then announces it once.
+    func checkForUpdate() {
+        run(["update", "--check"]) { _, _ in
+            self.run(["scan", "--json", "--quick"]) { out, _ in self.noteUpdate(decodeReport(out)) }
+        }
+    }
+
+    func noteUpdate(_ report: Report?) {
+        guard let report else { return }
+        update = report.updateAvailable ?? ""
+        let told = UserDefaults.standard.string(forKey: "announced")
+        guard !update.isEmpty, told != update, Bundle.main.bundleIdentifier != nil else { return }
+        UserDefaults.standard.set(update, forKey: "announced")
+        let center = UNUserNotificationCenter.current()
+        let version = update
+        let willInstall = report.settings?.autoUpdate == true
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let note = UNMutableNotificationContent()
+            note.title = "MacPump \(version) is available"
+            note.body = willInstall ? "It will be installed at the next scheduled cleanup."
+                                    : "Open MacPump and choose Update Now."
+            center.add(UNNotificationRequest(identifier: version, content: note, trigger: nil))
+        }
+    }
+
+    func installUpdate() {
+        if updating { return }
+        updating = true
+        run(["update"]) { _, status in
+            self.updating = false
+            self.problem = status == 0 ? nil : "The update did not finish. Run `mac-pump update` in a terminal to see why."
+            self.afterUpdate()
+        }
+    }
     @Published var loading = false
     @Published var cleaning = false
     @Published var problem: String?
@@ -78,6 +126,7 @@ final class Model: ObservableObject {
         if report == nil {
             run(["scan", "--json", "--quick"]) { out, _ in
                 if self.report == nil { self.report = decodeReport(out) }
+                self.noteUpdate(self.report)
                 if self.settings == nil { self.settings = self.report?.settings }
             }
         }
@@ -86,6 +135,7 @@ final class Model: ObservableObject {
             if let report = decodeReport(out) {
                 self.report = report
                 self.settings = report.settings
+                self.noteUpdate(report)
                 self.problem = nil
             } else {
                 self.problem = "MacPump could not read the report. Run `mac-pump scan` in a terminal to see why."
@@ -185,13 +235,8 @@ struct AboutView: View {
         ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 8) {
-                    Image(systemName: "internaldrive.fill")
-                        .font(.system(size: 44, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 96, height: 96)
-                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(LinearGradient(colors: [.blue, .indigo], startPoint: .top, endPoint: .bottom)))
-                        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().frame(width: 112, height: 112)
                         .accessibilityHidden(true)
                     Text("MacPump").font(.system(size: 30, weight: .semibold, design: .rounded)).padding(.top, 6)
                     Text(model.report.map { "Version \($0.version)" } ?? "Version unknown")
@@ -252,6 +297,11 @@ struct SettingsView: View {
                                 value: Binding(get: { s.lowDiskGB }, set: { model.set("low_disk_gb", String($0)) }),
                                 in: 5...500, step: 5)
                     }
+                    Card(title: "Updates") {
+                        row("Install new versions automatically",
+                            "You are always told when a new version is out. Automatic installs need Homebrew.",
+                            Binding(get: { s.autoUpdate == true }, set: { model.set("auto_update", String($0)) }))
+                    }
                     Card(title: "Git") {
                         row("Remove merged, clean, idle git worktrees",
                             "The folders to search are set as worktrees.roots in ~/.config/mac-pump/config.json.",
@@ -291,6 +341,17 @@ struct ReportView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let problem = model.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                if !model.update.isEmpty {
+                    HStack {
+                        Label("MacPump \(model.update) is available", systemImage: "arrow.down.circle.fill")
+                        Spacer()
+                        if model.updating { ProgressView().controlSize(.small) }
+                        Button(model.updating ? "Updating…" : "Update Now") { model.installUpdate() }
+                            .disabled(model.updating)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.18)))
                 }
                 if let r = model.report {
                     disk(r)
@@ -421,6 +482,7 @@ final class Bar: NSObject, NSMenuDelegate {
     let launched = Bar.binary()
     var window: NSWindow?
     var measuring: AnyCancellable?
+    var checks: Timer?
 
     override init() {
         super.init()
@@ -429,6 +491,14 @@ final class Bar: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        model.afterUpdate = { [weak self] in self?.restartIfReplaced() }
+        // Shortly after launch and then four times a day: look for a new release, and pick up
+        // one that an automatic update already installed.
+        checks = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            self?.restartIfReplaced()
+            self?.model.checkForUpdate()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.model.checkForUpdate() }
     }
 
     // Where this program's file really is, and when it was written.
@@ -437,12 +507,15 @@ final class Bar: NSObject, NSMenuDelegate {
         return (path, (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)
     }
 
-    // Rebuilt on every open, so the numbers are never stale and nothing polls.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        // An upgrade replaced the file: exit with an error so launchd starts the new one.
+    // An upgrade replaced the file: exit with an error so launchd starts the new one.
+    func restartIfReplaced() {
         let now = Bar.binary()
         if now.written != nil, now.path != launched.path || now.written != launched.written { exit(1) }
+    }
 
+    // Rebuilt on every open, so the numbers are never stale and nothing polls.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        restartIfReplaced()
         menu.removeAllItems()
         menu.addItem(withTitle: freeSpace(), action: nil, keyEquivalent: "")
         menu.addItem(withTitle: lastCleanup(), action: nil, keyEquivalent: "")
@@ -452,6 +525,10 @@ final class Bar: NSObject, NSMenuDelegate {
             menu.addItem(withTitle: "Cleaning…", action: nil, keyEquivalent: "")
         } else {
             menu.addItem(withTitle: "Clean Now", action: #selector(clean), keyEquivalent: "").target = self
+        }
+        if !model.update.isEmpty {
+            menu.addItem(withTitle: model.updating ? "Updating…" : "Update to \(model.update)",
+                         action: model.updating ? nil : #selector(installUpdate), keyEquivalent: "").target = self
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -473,6 +550,7 @@ final class Bar: NSObject, NSMenuDelegate {
     }
 
     @objc func clean() { model.clean() }
+    @objc func installUpdate() { model.installUpdate() }
 
     @objc func open() {
         if window == nil {

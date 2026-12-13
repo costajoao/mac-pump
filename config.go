@@ -23,6 +23,8 @@ type Config struct {
 	GoBuildMaxGB     *int `json:"go_build_max_gb,omitempty"`
 	NpmCacheMaxGB    *int `json:"npm_cache_max_gb,omitempty"`
 	PoetryCacheMaxGB *int `json:"poetry_cache_max_gb,omitempty"`
+	// Install new releases without asking. A new release is always announced.
+	AutoUpdate bool `json:"auto_update"`
 	// Cleaner names to skip entirely.
 	Disable []string `json:"disable"`
 	// Extra directories to measure in `scan`.
@@ -92,7 +94,7 @@ func loadConfig(path string) (Config, error) {
 
 // setConfig changes one setting and writes the whole effective config back.
 // Keys: low_disk_gb <1-1000>, worktrees.enabled <true|false>,
-// disable.<cleaner> <true|false>.
+// auto_update <true|false>, disable.<cleaner> <true|false>.
 func setConfig(path, key, value string) error {
 	cfg, err := loadConfig(path)
 	if err != nil {
@@ -110,6 +112,8 @@ func setConfig(path, key, value string) error {
 		return fmt.Errorf("%s must be true or false, got %q", key, value)
 	case key == "worktrees.enabled":
 		cfg.Worktrees.Enabled = flag
+	case key == "auto_update":
+		cfg.AutoUpdate = flag
 	case isCleaner && knownCleaner(name):
 		cfg.Disable = slices.DeleteFunc(cfg.Disable, func(d string) bool { return d == name })
 		if flag {

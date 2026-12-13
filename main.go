@@ -30,7 +30,9 @@ Usage:
       --scheduled              for the hourly service: run only when a run is due
   mac-pump config [init]       show the effective config, or write a default file
   mac-pump config set <key> <value>
-                               change low_disk_gb, worktrees.enabled or disable.<cleaner>
+                               change low_disk_gb, worktrees.enabled, auto_update
+                               or disable.<cleaner>
+  mac-pump update [--check]    install the newest version (Homebrew), or only look for one
   mac-pump app install | uninstall
                                optional MacPump app in the menu bar: free space, report, preview, clean now
   mac-pump system <command>    optional root helper for system-level leftovers
@@ -94,9 +96,27 @@ func main() {
 			}
 		}
 		cmdClean(e)
+		if *scheduled && !e.dry {
+			// Once per scheduled run: look for a new release, and install it when asked to.
+			state := filepath.Dir(configPath(home))
+			if latest, err := checkLatest(state, latestURL); err != nil {
+				logf("update check failed: %v", err)
+			} else if newer(latest, version) {
+				logf("MacPump %s is available (this is %s)", latest, version)
+				if e.cfg.AutoUpdate {
+					if err := upgrade(home); err != nil {
+						logf("update failed: %v", err)
+					}
+				}
+			}
+		}
 		if !e.dry { // a manual clean counts too: the next scheduled run waits its turn
 			_ = os.MkdirAll(filepath.Dir(stamp), 0o755)
 			_ = os.WriteFile(stamp, nil, 0o644)
+		}
+	case "update":
+		if err := cmdUpdate(home, len(args) > 0 && args[0] == "--check"); err != nil {
+			fail(err)
 		}
 	case "app", "bar": // bar is the name before 0.7
 		if err := cmdApp(home, args); err != nil {
@@ -165,7 +185,11 @@ func cmdScan(e *env, deep bool) {
 	all, watch, sizes := measure(e)
 
 	free, total := diskSpace()
-	fmt.Printf("%s %s\n\n", bold("MacPump"), version)
+	fmt.Printf("%s %s\n", bold("MacPump"), version)
+	if latest := updateAvailable(filepath.Dir(configPath(e.home))); latest != "" {
+		fmt.Println(yellow("Version " + latest + " is available. Run `mac-pump update`."))
+	}
+	fmt.Println()
 	tint, lowBytes := green, int64(e.cfg.LowDiskGB)*gb
 	if free < lowBytes {
 		tint = red

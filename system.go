@@ -309,6 +309,7 @@ func systemInstall() error {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>%s</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>%s</string></array>
   <key>ProgramArguments</key>
   <array><string>%s</string><string>system</string><string>run</string></array>
   <key>StartCalendarInterval</key>
@@ -318,7 +319,7 @@ func systemInstall() error {
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
-`, daemonLabel, helperPath, daemonLog, daemonLog)
+`, daemonLabel, appLabel, helperPath, daemonLog, daemonLog)
 	if err := os.WriteFile(daemonPlist, []byte(plist), 0o644); err != nil {
 		return err
 	}
