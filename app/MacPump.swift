@@ -1,4 +1,4 @@
-// Menu bar item for mac-pump: free space, the cleanup plan, past cleanups, and a
+// MacPump, the menu bar app for mac-pump: free space, the cleanup plan, past cleanups, and a
 // button to clean now. It holds no cleanup logic: it draws what `mac-pump scan --json`
 // reports and runs `mac-pump clean`. The mac-pump binary is argument 1.
 import AppKit

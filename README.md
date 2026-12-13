@@ -224,17 +224,18 @@ It is designed to hold as little privilege as a root job can:
 macOS protects some folders even from root. If an area you expect is missing,
 that is the likely reason.
 
-## Menu bar item
+## The MacPump app
 
 Optional. A small item in the menu bar shows free space and the last cleanup.
-"Open mac-pump" shows a window with the disk meter, free space over time, what
+"Open MacPump" shows a window with the disk meter, free space over time, what
 the next cleanup would do, past cleanups and the largest folders, plus a Settings
-tab for the low-disk threshold and for turning cleaners on or off. "Clean Now"
+tab for the low-disk threshold and for turning cleaners on or off, and an About
+tab with the version. "Clean Now"
 runs a cleanup in the background.
 
 ```sh
-mac-pump bar install      # start it now and at every login
-mac-pump bar uninstall    # remove it
+mac-pump app install      # start it now and at every login
+mac-pump app uninstall    # remove it
 ```
 
 It is a separate program, `MacPump.app`, with no cleanup logic of its own: it
@@ -253,7 +254,7 @@ when space runs out, and `mac-pump clean` thins them once free space is under
 
 ```sh
 brew services stop mac-pump
-mac-pump bar uninstall            # only if you installed the menu bar item
+mac-pump app uninstall            # only if you installed the app
 sudo mac-pump system uninstall    # only if you installed the helper
 brew uninstall mac-pump
 rm -rf ~/.config/mac-pump

@@ -21,9 +21,9 @@ jobs:
         run: go test ./...
       - name: Build
         run: go build ./...
-      - name: Build the menu bar item
-        run: bar/build.sh "$RUNNER_TEMP"
-      - name: Check that the menu bar item reads the report
+      - name: Build the app
+        run: app/build.sh "$RUNNER_TEMP"
+      - name: Check that the app reads the report
         run: |
           go build -o "$RUNNER_TEMP/mac-pump" .
           "$RUNNER_TEMP/MacPump.app/Contents/MacOS/MacPump" --check "$RUNNER_TEMP/mac-pump"

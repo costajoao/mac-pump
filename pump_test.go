@@ -578,9 +578,9 @@ func TestLeftoversNeedAGoneVendorAndOldData(t *testing.T) {
 	}
 }
 
-func TestBarPlistEscapesPaths(t *testing.T) {
-	got := barPlist("/a&b/mac-pump-bar", "/a&b/mac-pump")
-	if !strings.Contains(got, "<string>/a&amp;b/mac-pump-bar</string><string>/a&amp;b/mac-pump</string>") {
+func TestAppPlistEscapesPaths(t *testing.T) {
+	got := appPlist("/a&b/MacPump", "/a&b/mac-pump")
+	if !strings.Contains(got, "<string>/a&amp;b/MacPump</string><string>/a&amp;b/mac-pump</string>") {
 		t.Errorf("paths not escaped or out of order:\n%s", got)
 	}
 }
@@ -686,9 +686,9 @@ func TestQuickReportHasSettingsAndMeasuresNothing(t *testing.T) {
 	}
 }
 
-func TestBarPlistIsValidXML(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bar.plist")
-	os.WriteFile(path, []byte(barPlist("/a <b>/MacPump", "/x&y/mac-pump")), 0o644)
+func TestAppPlistIsValidXML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.plist")
+	os.WriteFile(path, []byte(appPlist("/a <b>/MacPump", "/x&y/mac-pump")), 0o644)
 	if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
 		t.Errorf("plutil rejects the plist: %s", out)
 	}

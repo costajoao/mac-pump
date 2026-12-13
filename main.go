@@ -31,8 +31,8 @@ Usage:
   mac-pump config [init]       show the effective config, or write a default file
   mac-pump config set <key> <value>
                                change low_disk_gb, worktrees.enabled or disable.<cleaner>
-  mac-pump bar install | uninstall
-                               optional menu bar item: free space, report, preview, clean now
+  mac-pump app install | uninstall
+                               optional MacPump app in the menu bar: free space, report, preview, clean now
   mac-pump system <command>    optional root helper for system-level leftovers
       scan                     measure system areas (complete only with sudo)
       run [--dry-run]          run the root-only cleanup once
@@ -98,8 +98,8 @@ func main() {
 			_ = os.MkdirAll(filepath.Dir(stamp), 0o755)
 			_ = os.WriteFile(stamp, nil, 0o644)
 		}
-	case "bar":
-		if err := cmdBar(home, args); err != nil {
+	case "app", "bar": // bar is the name before 0.7
+		if err := cmdApp(home, args); err != nil {
 			fail(err)
 		}
 	case "config":
