@@ -50,6 +50,19 @@ type sized struct {
 	Size int64  `json:"size"`
 }
 
+// settings is what `mac-pump config set` can change.
+type settings struct {
+	LowDiskGB int              `json:"low_disk_gb"`
+	Worktrees bool             `json:"worktrees"`
+	Cleaners  []cleanerSetting `json:"cleaners"`
+}
+
+type cleanerSetting struct {
+	Name    string `json:"name"`
+	About   string `json:"about"`
+	Enabled bool   `json:"enabled"`
+}
+
 type daySample struct {
 	Day  string `json:"day"`
 	Free int64  `json:"free"`
@@ -74,7 +87,12 @@ func scanJSON(e *env, quick bool) {
 		Cleanups  []cleanup   `json:"cleanups"`
 		Findings  []string    `json:"findings"`
 		Partial   bool        `json:"partial"`
+		Settings  settings    `json:"settings"`
 	}{Version: version, Free: free, Total: total, Low: int64(e.cfg.LowDiskGB) * gb, Partial: quick}
+	out.Settings = settings{LowDiskGB: e.cfg.LowDiskGB, Worktrees: e.cfg.Worktrees.Enabled}
+	for _, c := range cleaners() {
+		out.Settings.Cleaners = append(out.Settings.Cleaners, cleanerSetting{c.name, c.about, !e.cfg.disabled(c.name)})
+	}
 
 	data, _ := os.ReadFile(filepath.Join(state, "history"))
 	for _, l := range nonEmptyLines(string(data)) {

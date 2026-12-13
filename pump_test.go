@@ -578,9 +578,9 @@ func TestLeftoversNeedAGoneVendorAndOldData(t *testing.T) {
 	}
 }
 
-func TestBarPlistEscapesPaths(t *testing.T) {
-	got := barPlist("/a&b/mac-pump-bar", "/a&b/mac-pump")
-	if !strings.Contains(got, "<string>/a&amp;b/mac-pump-bar</string><string>/a&amp;b/mac-pump</string>") {
+func TestAppPlistEscapesPaths(t *testing.T) {
+	got := appPlist("/a&b/MacPump", "/a&b/mac-pump")
+	if !strings.Contains(got, "<string>/a&amp;b/MacPump</string><string>/a&amp;b/mac-pump</string>") {
 		t.Errorf("paths not escaped or out of order:\n%s", got)
 	}
 }
@@ -609,6 +609,136 @@ func TestScanJSONIsValidAndDeletesNothing(t *testing.T) {
 		if !exists(p) {
 			t.Errorf("scan --json deleted %s", k)
 		}
+	}
+}
+
+func TestSetConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mac-pump", "config.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(`{"watch": ["~/keep-me"], "disable": ["uv"]}`), 0o644)
+	for _, kv := range [][2]string{
+		{"low_disk_gb", "25"}, {"worktrees.enabled", "true"},
+		{"disable.npm", "true"}, {"disable.npm", "true"}, {"disable.uv", "false"},
+	} {
+		if err := setConfig(path, kv[0], kv[1]); err != nil {
+			t.Fatalf("set %s=%s: %v", kv[0], kv[1], err)
+		}
+	}
+	cfg, err := loadConfig(path)
+	if err != nil {
+		t.Fatalf("the written file must load: %v", err)
+	}
+	if cfg.LowDiskGB != 25 || !cfg.Worktrees.Enabled || strings.Join(cfg.Disable, ",") != "npm" {
+		t.Errorf("settings not applied: %+v", cfg)
+	}
+	if len(cfg.Watch) != 1 || cfg.Watch[0] != "~/keep-me" {
+		t.Errorf("other settings must survive, watch = %v", cfg.Watch)
+	}
+	before := mustRead(t, path)
+	for _, kv := range [][2]string{
+		{"low_disk_gb", "0"}, {"low_disk_gb", "lots"}, {"worktrees.enabled", "maybe"},
+		{"disable.no-such-cleaner", "true"}, {"worktrees.roots", "true"}, {"", "true"},
+	} {
+		if err := setConfig(path, kv[0], kv[1]); err == nil {
+			t.Errorf("set %q=%q should be refused", kv[0], kv[1])
+		}
+	}
+	if string(mustRead(t, path)) != string(before) {
+		t.Error("a refused change must not touch the file")
+	}
+}
+
+func TestSetConfigRefusesABrokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(path, []byte(`{"low_disk_gbb": 1}`), 0o644)
+	if err := setConfig(path, "low_disk_gb", "30"); err == nil {
+		t.Error("a config with an unknown key must not be overwritten")
+	}
+}
+
+func TestQuickReportHasSettingsAndMeasuresNothing(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.cfg.Disable = []string{"npm"}
+	stdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	scanJSON(e, true)
+	w.Close()
+	os.Stdout = stdout
+	var got struct {
+		Partial  bool
+		Plan     []planRow
+		Settings settings
+	}
+	if err := json.NewDecoder(r).Decode(&got); err != nil {
+		t.Fatalf("not valid JSON: %v", err)
+	}
+	if !got.Partial || got.Plan != nil {
+		t.Errorf("a quick report must be partial with no plan: %+v", got)
+	}
+	if got.Settings.LowDiskGB != 40 || len(got.Settings.Cleaners) != len(cleaners()) {
+		t.Errorf("settings missing: %+v", got.Settings)
+	}
+	for _, c := range got.Settings.Cleaners {
+		if c.Enabled == (c.Name == "npm") {
+			t.Errorf("cleaner %s enabled = %v", c.Name, c.Enabled)
+		}
+	}
+}
+
+func TestAppPlistIsValidXML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.plist")
+	os.WriteFile(path, []byte(appPlist("/a <b>/MacPump", "/x&y/mac-pump")), 0o644)
+	if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+		t.Errorf("plutil rejects the plist: %s", out)
+	}
+}
+
+func TestMobileCleaners(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.low = true
+	files := map[string]string{}
+	for k, rel := range map[string]string{
+		"swiftpm": "Library/Caches/org.swift.swiftpm/repositories/x",
+		"studio":  "Library/Caches/Google/AndroidStudio2026.1/index/x",
+		"chrome":  "Library/Caches/Google/Chrome/x",
+		"pub":     ".pub-cache/hosted/pub.dev/pkg/x",
+		"pubBin":  ".pub-cache/bin/tool",
+		"archive": "Library/Developer/Xcode/Archives/2026/App.xcarchive/x",
+		"avd":     ".android/avd/Pixel.avd/x",
+	} {
+		files[k] = filepath.Join(e.home, rel)
+		os.MkdirAll(filepath.Dir(files[k]), 0o755)
+		os.WriteFile(files[k], []byte("x"), 0o644)
+	}
+	for _, name := range []string{"swiftpm", "android-studio"} {
+		e.cfg.LimitsGB[name] = 0 // no limit: always clean
+	}
+	cmdClean(e)
+	for _, k := range []string{"swiftpm", "studio", "pub"} {
+		if exists(files[k]) {
+			t.Errorf("%s should have been cleaned", k)
+		}
+	}
+	for _, k := range []string{"chrome", "pubBin", "archive", "avd"} {
+		if !exists(files[k]) {
+			t.Errorf("%s must survive a clean", k)
+		}
+	}
+}
+
+func TestPubCacheIsKeptForGlobalTools(t *testing.T) {
+	e, _ := sandbox(t, false)
+	e.low = true
+	pkg := filepath.Join(e.home, ".pub-cache/hosted/pub.dev/pkg/x")
+	tool := filepath.Join(e.home, ".pub-cache/global_packages/melos/pubspec.lock")
+	for _, p := range []string{pkg, tool} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	cmdClean(e)
+	if !exists(pkg) {
+		t.Error("packages that a globally activated tool runs from must stay")
 	}
 }
 

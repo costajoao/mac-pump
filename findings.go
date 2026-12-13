@@ -47,6 +47,20 @@ func findings(home string) []string {
 	for _, p := range leftovers(home, installedBundleIDs()) {
 		out = append(out, fmt.Sprintf("%s left by an app that is no longer installed: %s", human(dirSize(p)), tilde(home, p)))
 	}
+	// Mobile development data that cannot be rebuilt from a cache, so it is only reported.
+	for _, m := range []struct{ path, what string }{
+		{"Library/Developer/Xcode/Archives", "Xcode archives; old ones are still needed to read crash logs of a shipped build"},
+		{".android/avd", "Android emulators; delete the ones you no longer use in Android Studio"},
+		{"Library/Android/sdk/system-images", "Android system images; remove old ones in the SDK Manager"},
+		{"Library/Android/sdk/ndk", "Android NDK versions; remove old ones in the SDK Manager"},
+	} {
+		if size := dirSize(filepath.Join(home, m.path)); size > 5*gb {
+			out = append(out, fmt.Sprintf("%s of %s: ~/%s", human(size), m.what, m.path))
+		}
+	}
+	if size := dirSize("/Library/Developer/CoreSimulator/Volumes"); size > 5*gb {
+		out = append(out, fmt.Sprintf("%s of simulator runtimes; remove old ones in Xcode settings, Components", human(size)))
+	}
 	if size := dirSize("/Users/Deleted Users"); size > 0 {
 		out = append(out, fmt.Sprintf("%s kept from deleted user accounts in /Users/Deleted Users", human(size)))
 	}
