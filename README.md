@@ -130,7 +130,8 @@ assuming the default location, so a relocated cache is still found.
   junk; it holds your sessions and project memory.
 
 `mac-pump scan` also reports things that deserve a human decision and leaves
-them alone: a full Trash, installers older than 30 days in Downloads, old iOS
+them alone: a full Trash, installers older than 30 days in Downloads, data left
+in Application Support by apps that are no longer installed, old iOS
 device backups, data from deleted user accounts, login items
 that point at a missing program, preference files that no longer parse, and
 swap usage.

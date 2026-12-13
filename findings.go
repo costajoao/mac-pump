@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -43,6 +44,9 @@ func findings(home string) []string {
 	if n, size := oldInstallers(filepath.Join(home, "Downloads")); n > 0 {
 		out = append(out, fmt.Sprintf("%d installers (.dmg, .pkg) older than 30 days in ~/Downloads, %s", n, human(size)))
 	}
+	for _, p := range leftovers(home, installedBundleIDs()) {
+		out = append(out, fmt.Sprintf("%s left by an app that is no longer installed: %s", human(dirSize(p)), tilde(home, p)))
+	}
 	if size := dirSize("/Users/Deleted Users"); size > 0 {
 		out = append(out, fmt.Sprintf("%s kept from deleted user accounts in /Users/Deleted Users", human(size)))
 	}
@@ -76,6 +80,53 @@ func oldInstallers(dir string) (n int, size int64) {
 		}
 	}
 	return n, size
+}
+
+var bundleID = regexp.MustCompile(`^[a-z]{2,}\.[a-z0-9-]+\.[a-z0-9.-]+$`)
+
+// vendor is the first two parts of a bundle id: com.adobe.dunamis -> com.adobe.
+func vendor(id string) string {
+	parts := strings.SplitN(strings.ToLower(id), ".", 3)
+	if len(parts) < 3 {
+		return ""
+	}
+	return parts[0] + "." + parts[1]
+}
+
+// installedBundleIDs asks Spotlight for the bundle id of every app on disk.
+func installedBundleIDs() []string {
+	var ids []string
+	for _, line := range nonEmptyLines(output("mdfind", "-attr", "kMDItemCFBundleIdentifier", "kMDItemContentType == 'com.apple.application-bundle'")) {
+		if _, id, ok := strings.Cut(line, "kMDItemCFBundleIdentifier = "); ok {
+			ids = append(ids, strings.TrimSpace(id))
+		}
+	}
+	return ids
+}
+
+// leftovers lists Application Support folders named after a bundle id whose
+// vendor has no app installed and that nothing wrote to for 180 days.
+// Reported, never deleted: only folders named this way can be matched to an
+// app with confidence, and Spotlight can miss an app.
+func leftovers(home string, installed []string) []string {
+	if len(installed) < 20 { // Spotlight is off or still indexing: no basis to judge
+		return nil
+	}
+	vendors := map[string]bool{"com.apple": true}
+	for _, id := range installed {
+		vendors[vendor(id)] = true
+	}
+	var out []string
+	dir := filepath.Join(home, "Library/Application Support")
+	entries, _ := os.ReadDir(dir)
+	for _, d := range entries {
+		p := filepath.Join(dir, d.Name())
+		if d.IsDir() && bundleID.MatchString(strings.ToLower(d.Name())) && !vendors[vendor(d.Name())] &&
+			time.Since(newestChange(p, 2)) > 180*24*time.Hour && dirSize(p) > gb/200 { // 5 MB
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // launchProgram returns the absolute program a launchd job starts, if it names one.
