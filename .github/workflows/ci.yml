@@ -27,3 +27,26 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/mac-pump" .
           "$RUNNER_TEMP/MacPump.app/Contents/MacOS/MacPump" --check "$RUNNER_TEMP/mac-pump"
+
+  homebrew:
+    # The formula builds from source on the user's Mac, in Homebrew's own environment.
+    # Code that Xcode compiles can still fail there, as the SwiftUI State macro did in 0.9.0.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # In the macOS 27 SDK @State is a macro that Homebrew's build cannot load. No hosted
+      # runner has that SDK yet, so the install below would not notice: keep state in Model.
+      - name: No SwiftUI State macro
+        run: "! grep -nE '^[[:space:]]*@State\\b' app/MacPump.swift"
+      - name: Install from the formula, built from this source
+        run: |
+          v=$(sed -n 's/^const version = "\(.*\)"/\1/p' version.go)
+          tar="$RUNNER_TEMP/mac-pump-$v.tar.gz"
+          git archive --format=tar.gz --prefix="mac-pump-$v/" -o "$tar" HEAD
+          brew tap costajoao/tap
+          brew tap-new --no-git ci/local
+          sed -e "s|^  url .*|  url \"file://$tar\"|" \
+              -e "s|^  sha256 .*|  sha256 \"$(shasum -a 256 "$tar" | cut -d' ' -f1)\"|" \
+              "$(brew --repository costajoao/tap)/Formula/mac-pump.rb" > "$(brew --repository ci/local)/Formula/mac-pump.rb"
+          brew install --build-from-source ci/local/mac-pump
+          brew test ci/local/mac-pump
