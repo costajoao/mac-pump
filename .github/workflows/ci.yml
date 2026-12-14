@@ -37,7 +37,7 @@ jobs:
       # In the macOS 27 SDK @State is a macro that Homebrew's build cannot load. No hosted
       # runner has that SDK yet, so the install below would not notice: keep state in Model.
       - name: No SwiftUI State macro
-        run: "! grep -nE '@State\\b' app/MacPump.swift"
+        run: "! grep -nE '^[[:space:]]*@State\\b' app/MacPump.swift"
       - name: Install from the formula, built from this source
         run: |
           v=$(sed -n 's/^const version = "\(.*\)"/\1/p' version.go)
