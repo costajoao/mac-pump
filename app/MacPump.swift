@@ -127,6 +127,14 @@ final class Model: ObservableObject {
         }
     }
 
+    // Registers the login item again, which stops this copy and starts the installed one.
+    // The answer only arrives here when that did not happen.
+    func reinstall() {
+        run(["app", "install"]) { _, _ in
+            self.problem = "MacPump was updated but could not restart. Run `mac-pump app install` in a terminal."
+        }
+    }
+
     func installUpdate() {
         if updating { return }
         updating = true
@@ -516,6 +524,7 @@ final class Bar: NSObject, NSMenuDelegate {
     var measuring: AnyCancellable?
     var checks: Timer?
     var hourly: Timer?
+    var restarting = false
 
     override init() {
         super.init()
@@ -544,9 +553,14 @@ final class Bar: NSObject, NSMenuDelegate {
     }
 
     // An upgrade replaced the file: exit with an error so launchd starts the new one.
+    // macOS ties a login item to the binary it had at login and refuses to start a replaced
+    // one, so exiting to be restarted would lose the icon. mac-pump registers the item again.
     func restartIfReplaced() {
         let now = Bar.binary()
-        if now.written != nil, now.path != launched.path || now.written != launched.written { exit(1) }
+        guard !restarting, now.written != nil, now.path != launched.path || now.written != launched.written else { return }
+        guard ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.github.costajoao.mac-pump.app" else { exit(1) } // not the login item: just stop
+        restarting = true
+        model.reinstall()
     }
 
     // Rebuilt on every open, so the numbers are never stale and nothing polls.
@@ -629,6 +643,7 @@ func checkModel() -> [String] {
         scan) cat "$0.json" ;;
         clean) echo cleaned ;;
         update) [ "$2" = --check ] || exit "$(cat "$0.status")" ;;
+        app) exit 1 ;;
         esac
         """
     func put(_ text: String, _ suffix: String) { try? text.write(toFile: stub + suffix, atomically: true, encoding: .utf8) }
@@ -689,6 +704,11 @@ func checkModel() -> [String] {
     want.append("update")
     model.installUpdate()
     expect("a failed update is reported", calls: want) { !model.updating && model.problem != nil }
+
+    model.problem = nil
+    want.append("app install")
+    model.reinstall()
+    expect("a restart that did not happen is reported", calls: want) { model.problem?.contains("app install") == true }
     return failed
 }
 
@@ -709,7 +729,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check" {
     print(ok ? "ok: the report decodes" : "FAILED: the report does not decode")
     let failed = checkModel()
     for line in failed { print("FAILED: " + line) }
-    if failed.isEmpty { print("ok: the hourly cleanup, the update notice and Update Now") }
+    if failed.isEmpty { print("ok: the hourly cleanup, the update notice, Update Now and the restart") }
     exit(ok && failed.isEmpty ? 0 : 1)
 }
 

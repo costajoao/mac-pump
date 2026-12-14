@@ -1,4 +1,4 @@
 package main
 
 // version follows SemVer and is bumped once per release.
-const version = "0.8.2"
+const version = "0.8.3"

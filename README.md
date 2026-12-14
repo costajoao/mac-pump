@@ -270,6 +270,10 @@ mac-pump config set auto_update true   # install new versions by themselves
 ```
 
 The check asks GitHub for the latest release tag and sends nothing about you.
+
+After an update the app restarts on the new version by itself, the next time its menu is
+opened at the latest. It does so by registering its login item again, because macOS refuses
+to restart a login item whose program file changed since login.
 The root helper is never updated automatically: run `sudo mac-pump system install`
 after an upgrade.
 
