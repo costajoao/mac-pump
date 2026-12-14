@@ -383,6 +383,7 @@ func planOrder(_ rows: [Report.Row]) -> [Report.Row] {
 
 struct ReportView: View {
     @ObservedObject var model: Model
+    @State private var probe = false
 
     var body: some View {
         ScrollView {
@@ -477,7 +478,7 @@ struct ReportView: View {
                 }
             }
             if rows.count > 5 {
-                Button(model.wholePlan ? "Show fewer" : "Show \(rows.count - 5) more") { model.wholePlan.toggle() }
+                Button(model.wholePlan ? "Show fewer" : "Show \(rows.count - 5) more") { model.wholePlan.toggle(); probe.toggle() }
                     .buttonStyle(.link)
             }
         }
