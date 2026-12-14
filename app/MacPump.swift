@@ -84,6 +84,9 @@ final class Model: ObservableObject {
     @Published var report: Report?
     @Published var settings: Settings?
     @Published var tab = 0 // 0 is the overview
+    // The plan shows its first five rows until asked for more. Kept here and not as @State in
+    // the view: @State is a macro in the macOS 27 SDK, and Homebrew's build cannot load it.
+    @Published var wholePlan = false
     @Published var update = "" // a newer version that can be installed, or empty
     @Published var updating = false
     var afterUpdate: () -> Void = {}
@@ -380,7 +383,6 @@ func planOrder(_ rows: [Report.Row]) -> [Report.Row] {
 
 struct ReportView: View {
     @ObservedObject var model: Model
-    @State private var wholePlan = false // the plan shows its first five rows until asked for more
 
     var body: some View {
         ScrollView {
@@ -461,7 +463,7 @@ struct ReportView: View {
     func plan(_ rows: [Report.Row]) -> some View {
         let ordered = planOrder(rows)
         return Card(title: "Next cleanup") {
-            ForEach(wholePlan ? ordered : Array(ordered.prefix(5))) { row in
+            ForEach(model.wholePlan ? ordered : Array(ordered.prefix(5))) { row in
                 HStack(spacing: 10) {
                     Image(systemName: row.run ? "checkmark.circle.fill" : "pause.circle")
                         .foregroundStyle(row.run ? Color.green : Color.secondary)
@@ -475,7 +477,7 @@ struct ReportView: View {
                 }
             }
             if rows.count > 5 {
-                Button(wholePlan ? "Show fewer" : "Show \(rows.count - 5) more") { wholePlan.toggle() }
+                Button(model.wholePlan ? "Show fewer" : "Show \(rows.count - 5) more") { model.wholePlan.toggle() }
                     .buttonStyle(.link)
             }
         }
