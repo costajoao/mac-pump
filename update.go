@@ -95,10 +95,17 @@ func upgrade(home string) error {
 	if err != nil || !strings.Contains(self, "/Cellar/") || !have("brew") {
 		return fmt.Errorf("this copy was not installed with Homebrew; get the new version at https://github.com/costajoao/mac-pump/releases")
 	}
-	cmd := exec.Command("brew", "upgrade", formula)
-	cmd.Dir = home
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	// Homebrew refreshes its formulas only now and then, so right after a release
+	// `brew upgrade` alone may not know the new version yet.
+	for _, args := range [][]string{{"update"}, {"upgrade", formula}} {
+		cmd := exec.Command("brew", args...)
+		cmd.Dir = home
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cmdUpdate(home string, checkOnly bool) error {
