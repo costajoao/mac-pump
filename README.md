@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/scan.svg" alt="mac-pump scan output" width="760">
+  <img src="docs/assets/app.png" alt="The MacPump window: disk meter, free space over five days, past cleanups and what the next cleanup would remove" width="600">
 </p>
 
 ## Why
@@ -59,6 +59,10 @@ mac-pump scan --deep        # also rank every folder in your home (a couple of m
 mac-pump clean --dry-run    # preview a cleanup, change nothing
 mac-pump clean              # do it
 ```
+
+<p align="center">
+  <img src="docs/assets/scan.svg" alt="mac-pump scan output" width="760">
+</p>
 
 <p align="center">
   <img src="docs/assets/clean.svg" alt="mac-pump clean --dry-run output" width="520">
@@ -237,11 +241,15 @@ Optional. A small item in the menu bar shows free space and the last cleanup.
 "Open MacPump" shows a window with the disk meter, free space over time, what
 the next cleanup would do, past cleanups and the largest folders, plus a Settings
 tab for the low-disk threshold and for turning cleaners on or off, and an About
-tab with the version. "Clean Now"
-runs a cleanup in the background.
+tab with the version. "Clean Now" runs a cleanup in the background.
+
+The app measures by itself shortly after it starts and a few times a day, so the
+window opens with numbers and refreshes them behind the scenes. "Next cleanup"
+lists what will be removed first, largest first: five rows, and the rest on request.
 
 <p align="center">
-  <img src="docs/assets/app.png" alt="The MacPump window: disk meter, free space over four days, past cleanups and the next cleanup" width="620">
+  <img src="docs/assets/app-settings.png" alt="The Settings tab: low-disk threshold, automatic updates, git worktrees and a switch per cleaner" width="400">
+  <img src="docs/assets/app-about.png" alt="The About tab: version, links and where the command line and settings file are" width="400">
 </p>
 
 ```sh

@@ -373,8 +373,14 @@ struct SettingsView: View {
     }
 }
 
+// What the next cleanup removes comes first, then what it keeps; the largest first in each.
+func planOrder(_ rows: [Report.Row]) -> [Report.Row] {
+    rows.sorted { $0.run != $1.run ? $0.run : $0.size > $1.size }
+}
+
 struct ReportView: View {
     @ObservedObject var model: Model
+    @State private var wholePlan = false // the plan shows its first five rows until asked for more
 
     var body: some View {
         ScrollView {
@@ -453,8 +459,9 @@ struct ReportView: View {
     }
 
     func plan(_ rows: [Report.Row]) -> some View {
-        Card(title: "Next cleanup") {
-            ForEach(rows) { row in
+        let ordered = planOrder(rows)
+        return Card(title: "Next cleanup") {
+            ForEach(wholePlan ? ordered : Array(ordered.prefix(5))) { row in
                 HStack(spacing: 10) {
                     Image(systemName: row.run ? "checkmark.circle.fill" : "pause.circle")
                         .foregroundStyle(row.run ? Color.green : Color.secondary)
@@ -466,6 +473,10 @@ struct ReportView: View {
                     Spacer()
                     Text(row.size >= 0 ? bytes(row.size) : "").monospacedDigit().foregroundStyle(.secondary)
                 }
+            }
+            if rows.count > 5 {
+                Button(wholePlan ? "Show fewer" : "Show \(rows.count - 5) more") { wholePlan.toggle() }
+                    .buttonStyle(.link)
             }
         }
     }
@@ -534,13 +545,18 @@ final class Bar: NSObject, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         model.afterUpdate = { [weak self] in self?.restartIfReplaced() }
-        // Shortly after launch and then four times a day: look for a new release, and pick up
-        // one that an automatic update already installed.
+        // Shortly after launch and then four times a day: look for a new release, pick up one
+        // that an automatic update already installed, and measure, so that the window opens
+        // with numbers instead of waiting a minute or two for them.
         checks = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             self?.restartIfReplaced()
             self?.model.checkForUpdate()
+            self?.model.reload()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.model.checkForUpdate() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            self?.model.checkForUpdate()
+            self?.model.reload()
+        }
         hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             self?.model.scheduledClean()
         }
@@ -666,14 +682,19 @@ func checkModel() -> [String] {
     model.afterUpdate = { restarts += 1 }
 
     var failed: [String] = []
+    let rows = #"[{"name":"kept-big","about":"","size":9,"run":false,"note":""},{"name":"small","about":"","size":1,"run":true,"note":""},"#
+        + #"{"name":"big","about":"","size":5,"run":true,"note":""}]"#
+    let order = planOrder((try? JSONDecoder().decode([Report.Row].self, from: Data(rows.utf8))) ?? []).map(\.name)
+    if order != ["big", "small", "kept-big"] { failed.append("the plan lists what will be cleaned first, largest first: got \(order)") }
     func calls() -> [String] {
         ((try? String(contentsOfFile: stub + ".calls", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
     // The model answers on the main queue, so the run loop turns until the calls are in.
-    func expect(_ what: String, calls want: [String], _ rest: () -> Bool = { true }) {
+    func expect(_ what: String, calls want: [String], anyOrder: Bool = false, _ rest: () -> Bool = { true }) {
         let end = Date().addingTimeInterval(10)
-        while (calls() != want || !rest()) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        if calls() != want { failed.append("\(what): mac-pump was called with \(calls()), want \(want)") } else if !rest() { failed.append(what) }
+        func same() -> Bool { anyOrder ? calls().sorted() == want.sorted() : calls() == want }
+        while (!same() || !rest()) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        if !same() { failed.append("\(what): mac-pump was called with \(calls()), want \(want)") } else if !rest() { failed.append(what) }
     }
 
     var want = ["clean --scheduled", "scan --json --quick"]
@@ -705,6 +726,14 @@ func checkModel() -> [String] {
     model.installUpdate()
     expect("a failed update is reported", calls: want) { !model.updating && model.problem != nil }
 
+    // The two measurements run side by side, so either may be recorded first.
+    want += ["scan --json --quick", "scan --json"]
+    model.reload()
+    expect("measuring in the background fills the report", calls: want, anyOrder: true) {
+        !model.loading && model.report?.version == "1.0.0" && model.settings?.lowDiskGB == 40
+    }
+    want = calls()
+
     model.problem = nil
     want.append("app install")
     model.reinstall()
@@ -729,7 +758,7 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check" {
     print(ok ? "ok: the report decodes" : "FAILED: the report does not decode")
     let failed = checkModel()
     for line in failed { print("FAILED: " + line) }
-    if failed.isEmpty { print("ok: the hourly cleanup, the update notice, Update Now and the restart") }
+    if failed.isEmpty { print("ok: the hourly cleanup, the update notice, Update Now, the restart and background measuring") }
     exit(ok && failed.isEmpty ? 0 : 1)
 }
 
