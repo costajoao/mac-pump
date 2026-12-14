@@ -71,7 +71,16 @@ func bytes(_ n: Int64) -> String {
 // MARK: - State shared by the menu and the window
 
 final class Model: ObservableObject {
-    let cli = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump"
+    let cli: String
+    // Replaced by the self-check, so that it touches no real log, setting or notification.
+    var log = NSHomeDirectory() + "/Library/Logs/mac-pump.log"
+    var told = UserDefaults.standard.string(forKey: "announced") // the version last announced
+    var remember: (String) -> Void = { UserDefaults.standard.set($0, forKey: "announced") }
+    var announce: (_ version: String, _ willInstall: Bool) -> Void = Model.notify
+
+    init(cli: String = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/opt/homebrew/bin/mac-pump") {
+        self.cli = cli
+    }
     @Published var report: Report?
     @Published var settings: Settings?
     @Published var tab = 0 // 0 is the overview
@@ -89,12 +98,15 @@ final class Model: ObservableObject {
     func noteUpdate(_ report: Report?) {
         guard let report else { return }
         update = report.updateAvailable ?? ""
-        let told = UserDefaults.standard.string(forKey: "announced")
-        guard !update.isEmpty, told != update, Bundle.main.bundleIdentifier != nil else { return }
-        UserDefaults.standard.set(update, forKey: "announced")
+        guard !update.isEmpty, told != update else { return }
+        told = update
+        remember(update)
+        announce(update, report.settings?.autoUpdate == true)
+    }
+
+    static func notify(version: String, willInstall: Bool) {
+        guard Bundle.main.bundleIdentifier != nil else { return } // notifications need the app bundle
         let center = UNUserNotificationCenter.current()
-        let version = update
-        let willInstall = report.settings?.autoUpdate == true
         center.requestAuthorization(options: [.alert]) { granted, _ in
             guard granted else { return }
             let note = UNMutableNotificationContent()
@@ -109,7 +121,7 @@ final class Model: ObservableObject {
     // update when that is turned on. Output goes to ~/Library/Logs/mac-pump.log.
     func scheduledClean() {
         if cleaning { return }
-        run(["clean", "--scheduled"], log: NSHomeDirectory() + "/Library/Logs/mac-pump.log") { _, _ in
+        run(["clean", "--scheduled"], log: log) { _, _ in
             self.afterUpdate()
             self.run(["scan", "--json", "--quick"]) { out, _ in self.noteUpdate(decodeReport(out)) }
         }
@@ -602,8 +614,87 @@ final class Bar: NSObject, NSMenuDelegate {
     }
 }
 
+// Drives the model against a stand-in for mac-pump that records how it was called, and
+// returns what went wrong. Covers what no one sees happen: the hourly cleanup, the
+// announcement of a new version, and Update Now.
+func checkModel() -> [String] {
+    let dir = NSTemporaryDirectory() + "mac-pump-check-\(getpid())"
+    let stub = dir + "/mac-pump"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let script = """
+        #!/bin/sh
+        echo "$*" >> "$0.calls"
+        case "$1" in
+        scan) cat "$0.json" ;;
+        clean) echo cleaned ;;
+        update) [ "$2" = --check ] || exit "$(cat "$0.status")" ;;
+        esac
+        """
+    func put(_ text: String, _ suffix: String) { try? text.write(toFile: stub + suffix, atomically: true, encoding: .utf8) }
+    func report(_ update: String) -> String {
+        #"{"version":"1.0.0","free":1,"total":2,"low":1,"update_available":"\#(update)","#
+            + #""settings":{"low_disk_gb":40,"worktrees":true,"auto_update":true}}"#
+    }
+    put(script, "")
+    put(report("9.9.9"), ".json")
+    put("0", ".status")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub)
+
+    let model = Model(cli: stub)
+    model.log = dir + "/log"
+    model.told = nil
+    model.remember = { _ in }
+    var notes: [String] = []
+    var restarts = 0
+    model.announce = { version, willInstall in notes.append("\(version) \(willInstall)") }
+    model.afterUpdate = { restarts += 1 }
+
+    var failed: [String] = []
+    func calls() -> [String] {
+        ((try? String(contentsOfFile: stub + ".calls", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+    // The model answers on the main queue, so the run loop turns until the calls are in.
+    func expect(_ what: String, calls want: [String], _ rest: () -> Bool = { true }) {
+        let end = Date().addingTimeInterval(10)
+        while (calls() != want || !rest()) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        if calls() != want { failed.append("\(what): mac-pump was called with \(calls()), want \(want)") } else if !rest() { failed.append(what) }
+    }
+
+    var want = ["clean --scheduled", "scan --json --quick"]
+    model.scheduledClean()
+    expect("the hourly cleanup logs, then announces the new version once", calls: want) {
+        (try? String(contentsOfFile: model.log, encoding: .utf8)) == "cleaned\n"
+            && restarts == 1 && model.update == "9.9.9" && notes == ["9.9.9 true"]
+    }
+    model.cleaning = true
+    model.scheduledClean()
+    model.cleaning = false
+    expect("no hourly cleanup while a cleanup is running", calls: want)
+
+    want += ["update --check", "scan --json --quick"]
+    model.checkForUpdate()
+    expect("a version already announced is not announced again", calls: want) { notes.count == 1 }
+    put(report("9.9.10"), ".json")
+    want += ["update --check", "scan --json --quick"]
+    model.checkForUpdate()
+    expect("a newer version is announced", calls: want) { notes.last == "9.9.10 true" && notes.count == 2 }
+
+    want.append("update")
+    model.installUpdate()
+    expect("Update Now runs the update and picks up the new binary", calls: want) {
+        !model.updating && model.problem == nil && restarts == 2
+    }
+    put("1", ".status")
+    want.append("update")
+    model.installUpdate()
+    expect("a failed update is reported", calls: want) { !model.updating && model.problem != nil }
+    return failed
+}
+
 // Self-check for CI: `MacPump --check <mac-pump>` exits 0 when the report that mac-pump
-// prints decodes here, so the two programs cannot drift apart unnoticed.
+// prints decodes here, so the two programs cannot drift apart unnoticed, and when the
+// model calls mac-pump as expected.
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check" {
     let process = Process()
     let pipe = Pipe()
@@ -616,7 +707,10 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check" {
         ok = report?.partial == true && !(report?.settings?.cleaners ?? []).isEmpty
     }
     print(ok ? "ok: the report decodes" : "FAILED: the report does not decode")
-    exit(ok ? 0 : 1)
+    let failed = checkModel()
+    for line in failed { print("FAILED: " + line) }
+    if failed.isEmpty { print("ok: the hourly cleanup, the update notice and Update Now") }
+    exit(ok && failed.isEmpty ? 0 : 1)
 }
 
 // One icon only: a new copy asks any older one to quit. A clean quit is not restarted by launchd.
